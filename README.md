@@ -1,6 +1,7 @@
 # VHS / CRT — деградация артов
 
 <img width="1919" height="988" alt="Screenshot 2026-12-01 132600" src="https://github.com/user-attachments/assets/34983be7-01e2-4758-98fb-ed571983fa9f" />
+*Арт: [ARK Forger]([ссылка_на_профиль](https://vk.ru/sm_ark))*
 
 Инструмент стилизации артов под старое аниме (16 мм киноплёнка, VHS SP/LP/EP, эфир NTSC/PAL, LaserDisc, DVD 2000-х) и ЭЛТ-кинескоп.  
 Работает локально в браузере (WebGL2 · GLSL ES 3.00) с полной совместимостью шейдеров с `naga` / `wgpu` (Rust).
