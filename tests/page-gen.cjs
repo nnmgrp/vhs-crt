@@ -180,11 +180,13 @@ const M = srcMap(W, H); const top = M.top, bh = M.bh;
     mix: 1, seed: 1337, simDpi: 600, oneBitMode: 1, gutterSide: -1, colorMode: 1,
     paperTone: 0, paperBright: 1, fiberStrength: 0, fiberScale: 1,
     grainAniso: 0, pulpFlecks: 0, edgeYellow: 0, bumpLight: 0,
+    paperYellow: 0, emboss: 0, edgeChew: 0, woodSplinters: 0,
     dotGain: 0, feather: 0, inkDensity: 1, inkLift: 0,
     pinholes: 0, rollerSkips: 0, inkPooling: 0, inkHalo: 0,
     plateMisreg: 0, showThrough: 0, backOffsetX: 0, backScale: 1,
     gutterShadow: 0, gutterCurl: 0, skew: 0, lampVignette: 0,
     cisFringe: 0, scannerDust: 0, scanNoise: 0, contrast: 1,
+    motionBlur: 0, cisBands: 0,
   });
   function prender(src, over) {
     paper.setImage(src, 4096);
@@ -263,6 +265,26 @@ const M = srcMap(W, H); const top = M.top, bh = M.bh;
     const live = [];
     for (let i = 0; i < 3; i++) { const c2 = document.createElement('canvas'); c2.width = 2; c2.height = 2; const pe = new PaperPrint(c2); pe.setImage(pc, 4096); await pe.toBlob('image/png'); live.push(pe); pe.dispose(); }
     log('P9 paper determinism & 0 live ctx', eq && live.filter((e) => !e.gl.isContextLost()).length === 0); }
+  // P10: желтизна листа (paperYellow R-B > 25) и 3D-тиснение бумаги (emboss)
+  { const y1 = prender(pc, { paperYellow: 0.8 });
+    let rb = 0, n = 0; for (let y = 80; y < 200; y += 2) for (let x = 280; x < 440; x += 2) { const ii = (y * PW + x) * 4; rb += y1.px[ii] - y1.px[ii + 2]; n++; }
+    const rbMean = +(rb / n).toFixed(1);
+    const e0 = prender(pc, { emboss: 0 }), e1 = prender(pc, { emboss: 0.8 });
+    const ed = diff(e0, e1, 260, 60, 440, 220);
+    log('P10 paperYellow R-B>25 & emboss>3', rbMean > 25 && ed > 3 ? rbMean + '|emb=' + ed : false); }
+  // P11: обгрызанный край (edgeChew без порчи белого) и щепа (woodSplinters)
+  { const c0 = prender(pc, { edgeChew: 0 }), c1 = prender(pc, { edgeChew: 0.8 });
+    const cd = diff(c0, c1, 194, 48, 206, 232);
+    const cw = diff(c0, c1, 260, 40, 460, 220);
+    const w0 = prender(pc, { woodSplinters: 0 }), w1 = prender(pc, { woodSplinters: 0.9 });
+    let spPx = 0; for (let y = 40; y < 460; y++) for (let x = 250; x < 480; x++) if (w0.px[(y * PW + x) * 4 + 2] - w1.px[(y * PW + x) * 4 + 2] > 18) spPx++;
+    log('P11 edgeChew>4 w<=1 & woodSplinters>80', cd > 4 && cw <= 1 && spPx > 80 ? cd + '|w=' + cw + '|sp=' + spPx : false); }
+  // P12: локальный смаз (motionBlur) и баги CIS-сканера (cisBands)
+  { const m0 = prender(pc, { motionBlur: 0 }), m1 = prender(pc, { motionBlur: 0.9 });
+    const md = diff(m0, m1, 44, 284, 196, 436);
+    const b0 = prender(pc, { cisBands: 0 }), b1 = prender(pc, { cisBands: 0.9 });
+    const bd = diff(b0, b1, 0, 0, PW, PH);
+    log('P12 motionBlur>2 & cisBands>0.3', md > 2 && bd > 0.3 ? md + '|cis=' + bd : false); }
   paper.dispose();
 }
 document.getElementById('out').textContent = JSON.stringify(R, null, 1);

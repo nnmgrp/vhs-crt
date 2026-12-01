@@ -1,6 +1,6 @@
 {
   "name": "vhs-crt",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "private": true,
   "license": "Apache-2.0",
   "description": "VHS / CRT & Paper Print degradation (WebGL2 prototype + wgpu port)",

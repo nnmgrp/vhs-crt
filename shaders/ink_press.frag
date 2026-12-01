@@ -7,11 +7,13 @@ layout(std140) uniform PaperParams {
   vec4 p_ctrl;   // x=mix  y=one_bit  z=gutter_side  w=color_mode
   vec4 paper_a;  // x=paper_tone  y=paper_bright  z=fiber_strength  w=fiber_scale
   vec4 paper_b;  // x=grain_aniso  y=pulp_flecks  z=edge_yellow  w=bump_light
+  vec4 paper_c;  // x=paper_yellow  y=emboss  z=edge_chew  w=wood_splinters
   vec4 ink_a;    // x=dot_gain  y=feather  z=ink_density  w=ink_lift
   vec4 ink_b;    // x=pinholes  y=roller_skips  z=ink_pooling  w=ink_halo
   vec4 plate_a;  // x=plate_misreg  y=show_through  z=back_offset_x  w=back_scale
   vec4 scan_a;   // x=gutter_shadow  y=gutter_curl  z=skew  w=lamp_vignette
   vec4 scan_b;   // x=cis_fringe  y=scanner_dust  z=scan_noise  w=contrast
+  vec4 scan_c;   // x=motion_blur  y=cis_bands  z=unused  w=unused
   vec4 p_rsv0;   // x=step.x  y=step.y  z=has_back_tex  w=unused
 };
 
@@ -45,6 +47,7 @@ void main() {
   float fscale = max(0.3, paper_a.w) * dpi_k;
   float dot_gain = clamp(ink_a.x, 0.0, 1.0);
   float feather = clamp(ink_a.y, 0.0, 1.0);
+  float edge_chew = clamp(paper_c.z, 0.0, 1.0);
   float ink_dens = clamp(ink_a.z, 0.4, 1.5);
   float pooling = clamp(ink_b.z, 0.0, 1.0);
   float misreg = clamp(plate_a.x, 0.0, 6.0);
@@ -57,14 +60,14 @@ void main() {
 
   /* Капиллярное смещение границ туши вдоль локального направления волокон бумаги */
   vec2 p_ink = uv;
-  if (feather > 0.001) {
+  if (feather > 0.001 || edge_chew > 0.001) {
     vec2 goff = max(1.0, fscale * 0.8) * texel;
     float pr = texture(u_paper, clamp(uv + vec2(goff.x, 0.0), texel, 1.0 - texel)).g;
     float pl = texture(u_paper, clamp(uv - vec2(goff.x, 0.0), texel, 1.0 - texel)).g;
     float pu = texture(u_paper, clamp(uv + vec2(0.0, goff.y), texel, 1.0 - texel)).g;
     float pd = texture(u_paper, clamp(uv - vec2(0.0, goff.y), texel, 1.0 - texel)).g;
     vec2 fgrad = vec2(pr - pl, pu - pd);
-    float fshift = feather * (1.05 + 1.15 * absorb) * min(1.65, max(0.85, fscale));
+    float fshift = (feather + edge_chew * 0.55) * (1.05 + 1.15 * absorb) * min(1.65, max(0.85, fscale));
     p_ink = clamp(uv + fgrad * fshift * texel * 4.4, texel * 0.5, 1.0 - texel * 0.5);
   }
 
@@ -72,9 +75,9 @@ void main() {
   vec3 ink_rgb = c0;
   float ink_k = 1.0 - luma709(c0);
 
-  /* Физическое растискивание (dot gain), мягкая оптическая PSF сканера и краевой наплыв */
-  if (dot_gain > 0.001 || feather > 0.001 || pooling > 0.001) {
-    float rad = (0.75 + 0.95 * dot_gain + 0.45 * feather) * min(2.2, max(0.85, fscale * 0.65));
+  /* Физическое растискивание (dot gain), мягкая оптическая PSF сканера, обгрызанный край и краевой наплыв */
+  if (dot_gain > 0.001 || feather > 0.001 || pooling > 0.001 || edge_chew > 0.001) {
+    float rad = (0.75 + 0.95 * dot_gain + 0.45 * feather + 0.35 * edge_chew) * min(2.2, max(0.85, fscale * 0.65));
     vec2 od = vec2(rad) * texel;
     vec2 od7 = od * 0.7071;
     vec3 cl = sample_src(p_ink - vec2(od.x, 0.0), texel);
@@ -89,7 +92,7 @@ void main() {
     /* Плавный 2D-Гаусс (без ступенчатого двойного ореола от min):
        мелкие изолированные точки-песчинки мягко светлеют до графита, а плашки остаются плотными */
     vec3 c_avg = c0 * 0.24 + (cl + cr + cu + cd) * 0.12 + (ctl + ctr + cbl + cbr) * 0.07;
-    float soft_w = clamp(dot_gain * 0.85 + feather * 0.95, 0.0, 0.95);
+    float soft_w = clamp(dot_gain * 0.85 + feather * 0.95 + edge_chew * 0.35, 0.0, 0.95);
     ink_rgb = mix(ink_rgb, c_avg, soft_w);
 
     if (dot_gain > 0.001) {
@@ -102,6 +105,28 @@ void main() {
         pow(max(d_k.b, 1e-5), g_exp)
       ) * step(vec3(0.002), d_k);
       ink_rgb = clamp(1.0 - gained, 0.0, 1.0);
+    }
+
+    /* Обгрызанный край узора (edgeChew): сухие гребни целлюлозы выгрызают куски контура растра,
+       а капиллярные впадины вытягивают мелкие заусенцы — ломает идеальные окружности 1-bit */
+    if (edge_chew > 0.001) {
+      float k_now = 1.0 - luma709(ink_rgb);
+      float k_avg = 1.0 - luma709(c_avg);
+      float edge_z = clamp(abs(k_now - k_avg) * 3.4 + 3.6 * k_now * (1.0 - k_now), 0.0, 1.0);
+      if (edge_z > 0.005) {
+        vec2 eo = max(1.0, fscale * 1.15) * texel;
+        float h_near = texture(u_paper, clamp(uv + vec2(eo.x, -eo.y * 0.7), texel, 1.0 - texel)).r;
+        float g_near = texture(u_paper, clamp(uv + vec2(-eo.x * 0.8, eo.y), texel, 1.0 - texel)).g;
+        float dry_ridge = smoothstep(0.50, 0.82, pm.r * 0.52 + h_near * 0.28 + (1.0 - absorb) * 0.20);
+        float wet_wick  = smoothstep(0.54, 0.86, absorb * 0.58 + g_near * 0.42);
+        float delta_k = (-dry_ridge * 0.76 + wet_wick * 0.42 * smoothstep(0.08, 0.36, k_avg)) * edge_chew * edge_z;
+        float k_chew = clamp(k_now + delta_k, 0.0, 1.0);
+        if (k_now > 0.008) {
+          ink_rgb = clamp(mix(vec3(1.0), ink_rgb, k_chew / k_now), 0.0, 1.0);
+        } else if (k_chew > 0.008) {
+          ink_rgb = vec3(1.0 - k_chew);
+        }
+      }
     }
 
     /* Неравномерность пропечатки каждой точки растра от волокна целлюлозы под ней */

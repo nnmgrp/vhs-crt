@@ -82,6 +82,9 @@ const checks = [
   ['P7 Бумага: просвет обратной стороны (3..25)', (v) => typeof v['P7 showThrough mirror ghost (3..25)'] === 'number'],
   ['P8 Бумага: тень корешка и CIS-кайма', (v) => typeof v['P8 gutter>15 & CIS |R-B|>4'] === 'string'],
   ['P9 Бумага: детерминизм и 0 утечек WebGL-контекстов', (v) => v['P9 paper determinism & 0 live ctx'] === true],
+  ['P10 Бумага: желтизна листа и 3D-тиснение', (v) => typeof v['P10 paperYellow R-B>25 & emboss>3'] === 'string'],
+  ['P11 Бумага: обгрызанный край узора и щепа', (v) => typeof v['P11 edgeChew>4 w<=1 & woodSplinters>80'] === 'string'],
+  ['P12 Бумага: локальный смаз и баги CIS-сканера', (v) => typeof v['P12 motionBlur>2 & cisBands>0.3'] === 'string'],
 ];
 const uiChecks = [
   ['R10 первый кадр сразу после загрузки', (v) => v['R10 nonblack px right after load (>0)'] > 0],

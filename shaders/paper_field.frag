@@ -7,11 +7,13 @@ layout(std140) uniform PaperParams {
   vec4 p_ctrl;   // x=mix  y=one_bit  z=gutter_side  w=color_mode
   vec4 paper_a;  // x=paper_tone  y=paper_bright  z=fiber_strength  w=fiber_scale
   vec4 paper_b;  // x=grain_aniso  y=pulp_flecks  z=edge_yellow  w=bump_light
+  vec4 paper_c;  // x=paper_yellow  y=emboss  z=edge_chew  w=wood_splinters
   vec4 ink_a;    // x=dot_gain  y=feather  z=ink_density  w=ink_lift
   vec4 ink_b;    // x=pinholes  y=roller_skips  z=ink_pooling  w=ink_halo
   vec4 plate_a;  // x=plate_misreg  y=show_through  z=back_offset_x  w=back_scale
   vec4 scan_a;   // x=gutter_shadow  y=gutter_curl  z=skew  w=lamp_vignette
   vec4 scan_b;   // x=cis_fringe  y=scanner_dust  z=scan_noise  w=contrast
+  vec4 scan_c;   // x=motion_blur  y=cis_bands  z=unused  w=unused
   vec4 p_rsv0;   // x=step.x  y=step.y  z=has_back_tex  w=unused
 };
 
@@ -60,32 +62,34 @@ void main() {
   float fscale = max(0.3, paper_a.w) * dpi_k;
   float aniso = clamp(paper_b.x, 0.0, 1.0);
 
-  /* R: плотный «войлок» переплетённых хлопковых микроволокон с органическим изгибом */
+  /* R: полностью процедурный «войлок» с пятнистой выраженностью волокон и глубоким тиснением */
   vec2 stretch = vec2(1.0, 1.0 / (1.0 + 1.8 * aniso));
   float n_sheet = vnoise(frag / (38.0 * fscale), seed, 11u);
+  /* Пятнистая карта выраженности: местами волокна и рельеф бумаги заметно глубже, местами глаже */
+  float prom_raw = vnoise(frag / (54.0 * fscale), seed, 5u) * 0.62
+                 + vnoise(frag / (20.0 * fscale), seed, 7u) * 0.38;
+  float patch_prom = mix(0.45, 1.48, smoothstep(0.18, 0.84, prom_raw));
   /* Лёгкий domain-warp сгибает волокна, убирая искусственные прямые штрихи */
   vec2 warp = vec2(
     vnoise(frag / (5.5 * fscale), seed, 13u) - 0.5,
     vnoise(frag / (5.5 * fscale), seed, 19u) - 0.5
   ) * (3.2 * fscale);
   vec2 fw = frag + warp;
-  float clump = vnoise(fw / (2.3 * fscale), seed, 17u);
-  float f1 = vnoise((rot2(fw, 1.000,  0.000) * stretch * vec2(1.0, 0.52)) / (1.25 * fscale), seed, 23u);
-  float f2 = vnoise((rot2(fw, 0.500,  0.866) * vec2(1.0, 0.52)) / (1.20 * fscale), seed, 29u);
-  float f3 = vnoise((rot2(fw, -0.500, 0.866) * vec2(1.0, 0.52)) / (1.15 * fscale), seed, 33u);
+  float clump = vnoise(fw / (2.4 * fscale), seed, 17u);
+  float f1 = vnoise((rot2(fw, 1.000,  0.000) * stretch * vec2(1.0, 0.50)) / (1.25 * fscale), seed, 23u);
+  float f2 = vnoise((rot2(fw, 0.500,  0.866) * vec2(1.0, 0.50)) / (1.20 * fscale), seed, 29u);
+  float f3 = vnoise((rot2(fw, -0.500, 0.866) * vec2(1.0, 0.50)) / (1.15 * fscale), seed, 33u);
   float ridge1 = 1.0 - abs(f1 - 0.5) * 2.0;
   float ridge2 = 1.0 - abs(f2 - 0.5) * 2.0;
   float ridge3 = 1.0 - abs(f3 - 0.5) * 2.0;
   float n_micro = vnoise(frag / max(1.0, 0.72 * fscale), seed, 31u);
-  float height = clamp(
-    n_sheet * 0.10 + clump * 0.24 + ridge1 * 0.17 + ridge2 * 0.17 + ridge3 * 0.16 + n_micro * 0.16,
-    0.0, 1.0
-  );
+  float h_base = n_sheet * 0.10 + clump * 0.24 + ridge1 * 0.17 + ridge2 * 0.17 + ridge3 * 0.16 + n_micro * 0.16;
+  float height = clamp(0.5 + (h_base - 0.5) * patch_prom, 0.0, 1.0);
 
   /* G: капиллярная впитываемость (сильнее вдоль переплетённых волокон и микропор) */
   float cap1 = vnoise((fw * stretch) / (1.65 * fscale), seed ^ 0x517cc1b7u, 37u);
   float cap2 = vnoise(rot2(fw, 0.500, -0.866) * vec2(1.0, 0.55) / (2.2 * fscale), seed ^ 0x27d4eb2du, 41u);
-  float absorb = clamp((1.0 - height) * 0.42 + cap1 * 0.34 + cap2 * 0.24, 0.0, 1.0);
+  float absorb = clamp(0.5 + (((1.0 - height) * 0.42 + cap1 * 0.34 + cap2 * 0.24) - 0.5) * mix(0.7, 1.25, smoothstep(0.2, 0.8, prom_raw)), 0.0, 1.0);
 
   /* B: карта потерь переноса — мелкие волокнистые просветы/микропоры + полосы сухого валика */
   float pin_amt = clamp(ink_b.x, 0.0, 1.0);
@@ -108,8 +112,9 @@ void main() {
     void_m = max(void_m, smoothstep(s_thr, s_thr + 0.14, skip_raw) * (0.50 + 0.50 * skip_amt));
   }
 
-  /* A: вкрапления древесной массы (pulp flecks) для дешёвой журнальной и газетной бумаги */
+  /* A: вкрапления древесной массы (pulp flecks) + мелкая щепа и пылевидные волоконца (woodSplinters) */
   float fleck_amt = clamp(paper_b.y, 0.0, 1.0);
+  float splinter_amt = clamp(paper_c.w, 0.0, 1.0);
   float fleck = 0.0;
   if (fleck_amt > 0.001) {
     float csz = max(14.0, 26.0 * fscale);
@@ -126,6 +131,31 @@ void main() {
       vec2 rv = rot2(dv, cos(ang), sin(ang)) * vec2(1.0, 1.8 + 2.8 * rnd(ch, 83u));
       float rr = 0.035 + 0.065 * rnd(ch, 89u);
       fleck = (1.0 - smoothstep(rr * 0.45, rr, length(rv))) * (0.50 + 0.50 * rnd(ch, 97u));
+    }
+  }
+  if (splinter_amt > 0.001) {
+    /* Мелкая рыже-бурая щепа и тонкие изогнутые волоконца-пылинки в массе бумаги */
+    float ssz = max(10.0, 16.0 * fscale);
+    vec2 sgp = frag / ssz;
+    vec2 sfc = floor(sgp);
+    vec2 sfl = fract(sgp) - 0.5;
+    uint sx = uint(max(sfc.x, 0.0));
+    uint sy = uint(max(sfc.y, 0.0));
+    uint sh = sx * 2246822519u ^ sy * 3266489917u ^ (seed * 668265263u);
+    if (rnd(sh, 101u) < splinter_amt * 0.34) {
+      vec2 off = (vec2(rnd(sh, 103u), rnd(sh, 107u)) - 0.5) * 0.58;
+      vec2 dv = sfl - off;
+      float ang = rnd(sh, 109u) * 6.283185;
+      vec2 rv = rot2(dv, cos(ang), sin(ang));
+      /* Лёгкий изгиб волокна-пылинки (дуга) */
+      rv.y += rv.x * rv.x * (rnd(sh, 113u) - 0.5) * 3.8;
+      float is_chip = step(0.68, rnd(sh, 127u));
+      float half_len = mix(0.14 + 0.16 * rnd(sh, 131u), 0.05 + 0.05 * rnd(sh, 137u), is_chip);
+      float half_w = mix(0.012 + 0.012 * rnd(sh, 139u), 0.028 + 0.025 * rnd(sh, 149u), is_chip);
+      vec2 q = vec2(max(abs(rv.x) - half_len, 0.0), abs(rv.y));
+      float d = length(q / vec2(half_w, half_w));
+      float sp = (1.0 - smoothstep(0.45, 1.0, d)) * (0.48 + 0.52 * rnd(sh, 151u));
+      fleck = max(fleck, sp);
     }
   }
 

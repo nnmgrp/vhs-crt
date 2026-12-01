@@ -1254,11 +1254,13 @@ layout(std140) uniform PaperParams {
   vec4 p_ctrl;   // x=mix  y=one_bit  z=gutter_side  w=color_mode
   vec4 paper_a;  // x=paper_tone  y=paper_bright  z=fiber_strength  w=fiber_scale
   vec4 paper_b;  // x=grain_aniso  y=pulp_flecks  z=edge_yellow  w=bump_light
+  vec4 paper_c;  // x=paper_yellow  y=emboss  z=edge_chew  w=wood_splinters
   vec4 ink_a;    // x=dot_gain  y=feather  z=ink_density  w=ink_lift
   vec4 ink_b;    // x=pinholes  y=roller_skips  z=ink_pooling  w=ink_halo
   vec4 plate_a;  // x=plate_misreg  y=show_through  z=back_offset_x  w=back_scale
   vec4 scan_a;   // x=gutter_shadow  y=gutter_curl  z=skew  w=lamp_vignette
   vec4 scan_b;   // x=cis_fringe  y=scanner_dust  z=scan_noise  w=contrast
+  vec4 scan_c;   // x=motion_blur  y=cis_bands  z=unused  w=unused
   vec4 p_rsv0;   // x=step.x  y=step.y  z=has_back_tex  w=unused
 };
 
@@ -1307,32 +1309,34 @@ void main() {
   float fscale = max(0.3, paper_a.w) * dpi_k;
   float aniso = clamp(paper_b.x, 0.0, 1.0);
 
-  /* R: плотный «войлок» переплетённых хлопковых микроволокон с органическим изгибом */
+  /* R: полностью процедурный «войлок» с пятнистой выраженностью волокон и глубоким тиснением */
   vec2 stretch = vec2(1.0, 1.0 / (1.0 + 1.8 * aniso));
   float n_sheet = vnoise(frag / (38.0 * fscale), seed, 11u);
+  /* Пятнистая карта выраженности: местами волокна и рельеф бумаги заметно глубже, местами глаже */
+  float prom_raw = vnoise(frag / (54.0 * fscale), seed, 5u) * 0.62
+                 + vnoise(frag / (20.0 * fscale), seed, 7u) * 0.38;
+  float patch_prom = mix(0.45, 1.48, smoothstep(0.18, 0.84, prom_raw));
   /* Лёгкий domain-warp сгибает волокна, убирая искусственные прямые штрихи */
   vec2 warp = vec2(
     vnoise(frag / (5.5 * fscale), seed, 13u) - 0.5,
     vnoise(frag / (5.5 * fscale), seed, 19u) - 0.5
   ) * (3.2 * fscale);
   vec2 fw = frag + warp;
-  float clump = vnoise(fw / (2.3 * fscale), seed, 17u);
-  float f1 = vnoise((rot2(fw, 1.000,  0.000) * stretch * vec2(1.0, 0.52)) / (1.25 * fscale), seed, 23u);
-  float f2 = vnoise((rot2(fw, 0.500,  0.866) * vec2(1.0, 0.52)) / (1.20 * fscale), seed, 29u);
-  float f3 = vnoise((rot2(fw, -0.500, 0.866) * vec2(1.0, 0.52)) / (1.15 * fscale), seed, 33u);
+  float clump = vnoise(fw / (2.4 * fscale), seed, 17u);
+  float f1 = vnoise((rot2(fw, 1.000,  0.000) * stretch * vec2(1.0, 0.50)) / (1.25 * fscale), seed, 23u);
+  float f2 = vnoise((rot2(fw, 0.500,  0.866) * vec2(1.0, 0.50)) / (1.20 * fscale), seed, 29u);
+  float f3 = vnoise((rot2(fw, -0.500, 0.866) * vec2(1.0, 0.50)) / (1.15 * fscale), seed, 33u);
   float ridge1 = 1.0 - abs(f1 - 0.5) * 2.0;
   float ridge2 = 1.0 - abs(f2 - 0.5) * 2.0;
   float ridge3 = 1.0 - abs(f3 - 0.5) * 2.0;
   float n_micro = vnoise(frag / max(1.0, 0.72 * fscale), seed, 31u);
-  float height = clamp(
-    n_sheet * 0.10 + clump * 0.24 + ridge1 * 0.17 + ridge2 * 0.17 + ridge3 * 0.16 + n_micro * 0.16,
-    0.0, 1.0
-  );
+  float h_base = n_sheet * 0.10 + clump * 0.24 + ridge1 * 0.17 + ridge2 * 0.17 + ridge3 * 0.16 + n_micro * 0.16;
+  float height = clamp(0.5 + (h_base - 0.5) * patch_prom, 0.0, 1.0);
 
   /* G: капиллярная впитываемость (сильнее вдоль переплетённых волокон и микропор) */
   float cap1 = vnoise((fw * stretch) / (1.65 * fscale), seed ^ 0x517cc1b7u, 37u);
   float cap2 = vnoise(rot2(fw, 0.500, -0.866) * vec2(1.0, 0.55) / (2.2 * fscale), seed ^ 0x27d4eb2du, 41u);
-  float absorb = clamp((1.0 - height) * 0.42 + cap1 * 0.34 + cap2 * 0.24, 0.0, 1.0);
+  float absorb = clamp(0.5 + (((1.0 - height) * 0.42 + cap1 * 0.34 + cap2 * 0.24) - 0.5) * mix(0.7, 1.25, smoothstep(0.2, 0.8, prom_raw)), 0.0, 1.0);
 
   /* B: карта потерь переноса — мелкие волокнистые просветы/микропоры + полосы сухого валика */
   float pin_amt = clamp(ink_b.x, 0.0, 1.0);
@@ -1355,8 +1359,9 @@ void main() {
     void_m = max(void_m, smoothstep(s_thr, s_thr + 0.14, skip_raw) * (0.50 + 0.50 * skip_amt));
   }
 
-  /* A: вкрапления древесной массы (pulp flecks) для дешёвой журнальной и газетной бумаги */
+  /* A: вкрапления древесной массы (pulp flecks) + мелкая щепа и пылевидные волоконца (woodSplinters) */
   float fleck_amt = clamp(paper_b.y, 0.0, 1.0);
+  float splinter_amt = clamp(paper_c.w, 0.0, 1.0);
   float fleck = 0.0;
   if (fleck_amt > 0.001) {
     float csz = max(14.0, 26.0 * fscale);
@@ -1375,6 +1380,31 @@ void main() {
       fleck = (1.0 - smoothstep(rr * 0.45, rr, length(rv))) * (0.50 + 0.50 * rnd(ch, 97u));
     }
   }
+  if (splinter_amt > 0.001) {
+    /* Мелкая рыже-бурая щепа и тонкие изогнутые волоконца-пылинки в массе бумаги */
+    float ssz = max(10.0, 16.0 * fscale);
+    vec2 sgp = frag / ssz;
+    vec2 sfc = floor(sgp);
+    vec2 sfl = fract(sgp) - 0.5;
+    uint sx = uint(max(sfc.x, 0.0));
+    uint sy = uint(max(sfc.y, 0.0));
+    uint sh = sx * 2246822519u ^ sy * 3266489917u ^ (seed * 668265263u);
+    if (rnd(sh, 101u) < splinter_amt * 0.34) {
+      vec2 off = (vec2(rnd(sh, 103u), rnd(sh, 107u)) - 0.5) * 0.58;
+      vec2 dv = sfl - off;
+      float ang = rnd(sh, 109u) * 6.283185;
+      vec2 rv = rot2(dv, cos(ang), sin(ang));
+      /* Лёгкий изгиб волокна-пылинки (дуга) */
+      rv.y += rv.x * rv.x * (rnd(sh, 113u) - 0.5) * 3.8;
+      float is_chip = step(0.68, rnd(sh, 127u));
+      float half_len = mix(0.14 + 0.16 * rnd(sh, 131u), 0.05 + 0.05 * rnd(sh, 137u), is_chip);
+      float half_w = mix(0.012 + 0.012 * rnd(sh, 139u), 0.028 + 0.025 * rnd(sh, 149u), is_chip);
+      vec2 q = vec2(max(abs(rv.x) - half_len, 0.0), abs(rv.y));
+      float d = length(q / vec2(half_w, half_w));
+      float sp = (1.0 - smoothstep(0.45, 1.0, d)) * (0.48 + 0.52 * rnd(sh, 151u));
+      fleck = max(fleck, sp);
+    }
+  }
 
   frag_color = vec4(height, absorb, clamp(void_m, 0.0, 1.0), clamp(fleck, 0.0, 1.0));
 }
@@ -1388,11 +1418,13 @@ layout(std140) uniform PaperParams {
   vec4 p_ctrl;   // x=mix  y=one_bit  z=gutter_side  w=color_mode
   vec4 paper_a;  // x=paper_tone  y=paper_bright  z=fiber_strength  w=fiber_scale
   vec4 paper_b;  // x=grain_aniso  y=pulp_flecks  z=edge_yellow  w=bump_light
+  vec4 paper_c;  // x=paper_yellow  y=emboss  z=edge_chew  w=wood_splinters
   vec4 ink_a;    // x=dot_gain  y=feather  z=ink_density  w=ink_lift
   vec4 ink_b;    // x=pinholes  y=roller_skips  z=ink_pooling  w=ink_halo
   vec4 plate_a;  // x=plate_misreg  y=show_through  z=back_offset_x  w=back_scale
   vec4 scan_a;   // x=gutter_shadow  y=gutter_curl  z=skew  w=lamp_vignette
   vec4 scan_b;   // x=cis_fringe  y=scanner_dust  z=scan_noise  w=contrast
+  vec4 scan_c;   // x=motion_blur  y=cis_bands  z=unused  w=unused
   vec4 p_rsv0;   // x=step.x  y=step.y  z=has_back_tex  w=unused
 };
 
@@ -1426,6 +1458,7 @@ void main() {
   float fscale = max(0.3, paper_a.w) * dpi_k;
   float dot_gain = clamp(ink_a.x, 0.0, 1.0);
   float feather = clamp(ink_a.y, 0.0, 1.0);
+  float edge_chew = clamp(paper_c.z, 0.0, 1.0);
   float ink_dens = clamp(ink_a.z, 0.4, 1.5);
   float pooling = clamp(ink_b.z, 0.0, 1.0);
   float misreg = clamp(plate_a.x, 0.0, 6.0);
@@ -1438,14 +1471,14 @@ void main() {
 
   /* Капиллярное смещение границ туши вдоль локального направления волокон бумаги */
   vec2 p_ink = uv;
-  if (feather > 0.001) {
+  if (feather > 0.001 || edge_chew > 0.001) {
     vec2 goff = max(1.0, fscale * 0.8) * texel;
     float pr = texture(u_paper, clamp(uv + vec2(goff.x, 0.0), texel, 1.0 - texel)).g;
     float pl = texture(u_paper, clamp(uv - vec2(goff.x, 0.0), texel, 1.0 - texel)).g;
     float pu = texture(u_paper, clamp(uv + vec2(0.0, goff.y), texel, 1.0 - texel)).g;
     float pd = texture(u_paper, clamp(uv - vec2(0.0, goff.y), texel, 1.0 - texel)).g;
     vec2 fgrad = vec2(pr - pl, pu - pd);
-    float fshift = feather * (1.05 + 1.15 * absorb) * min(1.65, max(0.85, fscale));
+    float fshift = (feather + edge_chew * 0.55) * (1.05 + 1.15 * absorb) * min(1.65, max(0.85, fscale));
     p_ink = clamp(uv + fgrad * fshift * texel * 4.4, texel * 0.5, 1.0 - texel * 0.5);
   }
 
@@ -1453,9 +1486,9 @@ void main() {
   vec3 ink_rgb = c0;
   float ink_k = 1.0 - luma709(c0);
 
-  /* Физическое растискивание (dot gain), мягкая оптическая PSF сканера и краевой наплыв */
-  if (dot_gain > 0.001 || feather > 0.001 || pooling > 0.001) {
-    float rad = (0.75 + 0.95 * dot_gain + 0.45 * feather) * min(2.2, max(0.85, fscale * 0.65));
+  /* Физическое растискивание (dot gain), мягкая оптическая PSF сканера, обгрызанный край и краевой наплыв */
+  if (dot_gain > 0.001 || feather > 0.001 || pooling > 0.001 || edge_chew > 0.001) {
+    float rad = (0.75 + 0.95 * dot_gain + 0.45 * feather + 0.35 * edge_chew) * min(2.2, max(0.85, fscale * 0.65));
     vec2 od = vec2(rad) * texel;
     vec2 od7 = od * 0.7071;
     vec3 cl = sample_src(p_ink - vec2(od.x, 0.0), texel);
@@ -1470,7 +1503,7 @@ void main() {
     /* Плавный 2D-Гаусс (без ступенчатого двойного ореола от min):
        мелкие изолированные точки-песчинки мягко светлеют до графита, а плашки остаются плотными */
     vec3 c_avg = c0 * 0.24 + (cl + cr + cu + cd) * 0.12 + (ctl + ctr + cbl + cbr) * 0.07;
-    float soft_w = clamp(dot_gain * 0.85 + feather * 0.95, 0.0, 0.95);
+    float soft_w = clamp(dot_gain * 0.85 + feather * 0.95 + edge_chew * 0.35, 0.0, 0.95);
     ink_rgb = mix(ink_rgb, c_avg, soft_w);
 
     if (dot_gain > 0.001) {
@@ -1483,6 +1516,28 @@ void main() {
         pow(max(d_k.b, 1e-5), g_exp)
       ) * step(vec3(0.002), d_k);
       ink_rgb = clamp(1.0 - gained, 0.0, 1.0);
+    }
+
+    /* Обгрызанный край узора (edgeChew): сухие гребни целлюлозы выгрызают куски контура растра,
+       а капиллярные впадины вытягивают мелкие заусенцы — ломает идеальные окружности 1-bit */
+    if (edge_chew > 0.001) {
+      float k_now = 1.0 - luma709(ink_rgb);
+      float k_avg = 1.0 - luma709(c_avg);
+      float edge_z = clamp(abs(k_now - k_avg) * 3.4 + 3.6 * k_now * (1.0 - k_now), 0.0, 1.0);
+      if (edge_z > 0.005) {
+        vec2 eo = max(1.0, fscale * 1.15) * texel;
+        float h_near = texture(u_paper, clamp(uv + vec2(eo.x, -eo.y * 0.7), texel, 1.0 - texel)).r;
+        float g_near = texture(u_paper, clamp(uv + vec2(-eo.x * 0.8, eo.y), texel, 1.0 - texel)).g;
+        float dry_ridge = smoothstep(0.50, 0.82, pm.r * 0.52 + h_near * 0.28 + (1.0 - absorb) * 0.20);
+        float wet_wick  = smoothstep(0.54, 0.86, absorb * 0.58 + g_near * 0.42);
+        float delta_k = (-dry_ridge * 0.76 + wet_wick * 0.42 * smoothstep(0.08, 0.36, k_avg)) * edge_chew * edge_z;
+        float k_chew = clamp(k_now + delta_k, 0.0, 1.0);
+        if (k_now > 0.008) {
+          ink_rgb = clamp(mix(vec3(1.0), ink_rgb, k_chew / k_now), 0.0, 1.0);
+        } else if (k_chew > 0.008) {
+          ink_rgb = vec3(1.0 - k_chew);
+        }
+      }
     }
 
     /* Неравномерность пропечатки каждой точки растра от волокна целлюлозы под ней */
@@ -1582,11 +1637,13 @@ layout(std140) uniform PaperParams {
   vec4 p_ctrl;
   vec4 paper_a;
   vec4 paper_b;
+  vec4 paper_c;
   vec4 ink_a;
   vec4 ink_b;
   vec4 plate_a;
   vec4 scan_a;
   vec4 scan_b;
+  vec4 scan_c;
   vec4 p_rsv0;
 };
 
@@ -1626,11 +1683,13 @@ layout(std140) uniform PaperParams {
   vec4 p_ctrl;   // x=mix  y=one_bit  z=gutter_side  w=color_mode
   vec4 paper_a;  // x=paper_tone  y=paper_bright  z=fiber_strength  w=fiber_scale
   vec4 paper_b;  // x=grain_aniso  y=pulp_flecks  z=edge_yellow  w=bump_light
+  vec4 paper_c;  // x=paper_yellow  y=emboss  z=edge_chew  w=wood_splinters
   vec4 ink_a;    // x=dot_gain  y=feather  z=ink_density  w=ink_lift
   vec4 ink_b;    // x=pinholes  y=roller_skips  z=ink_pooling  w=ink_halo
   vec4 plate_a;  // x=plate_misreg  y=show_through  z=back_offset_x  w=back_scale
   vec4 scan_a;   // x=gutter_shadow  y=gutter_curl  z=skew  w=lamp_vignette
   vec4 scan_b;   // x=cis_fringe  y=scanner_dust  z=scan_noise  w=contrast
+  vec4 scan_c;   // x=motion_blur  y=cis_bands  z=unused  w=unused
   vec4 p_rsv0;   // x=step.x  y=step.y  z=has_back_tex  w=unused
 };
 
@@ -1655,6 +1714,19 @@ uint hash_int(uint x) {
 
 float rnd(uint a, uint b) {
   return float(hash_int(a ^ hash_int(b))) * HASH_A;
+}
+
+float vnoise2(vec2 p, uint s, uint salt) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  uint ix = uint(max(i.x + 32768.0, 0.0));
+  uint iy = uint(max(i.y + 32768.0, 0.0));
+  float a = rnd(ix * 1973u ^ iy * 9277u ^ s, salt);
+  float b = rnd((ix + 1u) * 1973u ^ iy * 9277u ^ s, salt);
+  float c = rnd(ix * 1973u ^ (iy + 1u) * 9277u ^ s, salt);
+  float d = rnd((ix + 1u) * 1973u ^ (iy + 1u) * 9277u ^ s, salt);
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
 float to_linear1(float c) {
@@ -1724,21 +1796,69 @@ void main() {
     p.y += (p.y - 0.5) * g_zone * g_zone * g_curl * 0.035;
   }
 
-  vec2 pc = clamp(p, texel * 0.5, 1.0 - texel * 0.5);
-  vec4 press = texture(u_src, pc);
-  vec4 pmap = texture(u_paper, pc);
-  vec4 blr = texture(u_blur, pc);
-
-  /* Микро-цветовая кайма CIS/CCD сканера на контрастных вертикальных границах */
-  float cis = clamp(scan_b.x, 0.0, 1.0);
-  vec3 press_rgb = press.rgb;
-  if (cis > 0.001) {
-    float cdx = (0.45 + 0.75 * cis) * min(1.5, max(0.8, dpi_k * 0.45)) * texel.x;
-    float r_s = texture(u_src, clamp(pc + vec2(cdx, 0.0), texel, 1.0 - texel)).r;
-    float b_s = texture(u_src, clamp(pc - vec2(cdx, 0.0), texel, 1.0 - texel)).b;
-    press_rgb.r = mix(press_rgb.r, r_s, cis * 0.42);
-    press_rgb.b = mix(press_rgb.b, b_s, cis * 0.42);
+  /* Баги CIS-сканирования: горизонтальные швы сбоя шагового двигателя (сдвиг/сжатие строки + ступенька экспозиции) */
+  float cis_bands = clamp(scan_c.y, 0.0, 1.0);
+  float cis_seam_gain = 1.0;
+  if (cis_bands > 0.001) {
+    float band_px = max(1.6, 2.8 * min(2.2, max(0.85, dpi_k * 0.6)));
+    for (int bi = 0; bi < 5; bi++) {
+      uint bh = seed * 2654435761u ^ uint(bi + 1) * 374761393u;
+      if (rnd(bh, 131u) < 0.25 + 0.75 * cis_bands) {
+        float sy = 0.08 + 0.84 * rnd(bh, 137u);
+        float dy = p.y - sy;
+        float bh_uv = band_px * texel.y * (0.7 + 0.9 * rnd(bh, 139u));
+        float ady = abs(dy);
+        if (ady < bh_uv * 2.2) {
+          /* Резкий микро-скачок/поджатие строки по Y и боковой сдвиг каретки по X */
+          float w_seam = exp(-0.5 * (ady / bh_uv) * (ady / bh_uv));
+          float shear_dir = (rnd(bh, 149u) > 0.5) ? 1.0 : -1.0;
+          float shear_px = (0.7 + 2.1 * cis_bands) * min(2.2, max(0.9, dpi_k * 0.55));
+          p.y -= sign(dy) * w_seam * bh_uv * (0.55 * cis_bands);
+          p.x += shear_dir * w_seam * shear_px * texel.x;
+        }
+        /* Лёгкий перепад экспозиции полосы по границе сбоя (как на реальном CIS-скане) */
+        float step_w = smoothstep(-bh_uv * 1.2, bh_uv * 1.2, dy) * (1.0 - smoothstep(bh_uv * 1.2, 0.06 + bh_uv * 6.0, dy));
+        float g_sign = (rnd(bh, 151u) > 0.5) ? 1.0 : -1.0;
+        cis_seam_gain *= 1.0 + g_sign * step_w * cis_bands * 0.065;
+      }
+    }
   }
+
+  vec2 pc = clamp(p, texel * 0.5, 1.0 - texel * 0.5);
+  vec4 pmap = texture(u_paper, pc);
+
+  /* Двухмасштабный рельеф и 3D-тиснение бумаги (bumpLight + emboss) */
+  float fstr = clamp(paper_a.z, 0.0, 1.0);
+  float bump = clamp(paper_b.w, 0.0, 1.0);
+  float emboss = clamp(paper_c.y, 0.0, 1.0);
+  float dh = 0.0;
+  vec2 emb_grad = vec2(0.0);
+  if (bump > 0.001 || emboss > 0.001) {
+    vec2 bo1 = max(1.0, fscale * 0.55) * texel;
+    float hr1 = texture(u_paper, clamp(pc + vec2(bo1.x, 0.0), texel, 1.0 - texel)).r;
+    float hl1 = texture(u_paper, clamp(pc - vec2(bo1.x, 0.0), texel, 1.0 - texel)).r;
+    float hu1 = texture(u_paper, clamp(pc + vec2(0.0, bo1.y), texel, 1.0 - texel)).r;
+    float hd1 = texture(u_paper, clamp(pc - vec2(0.0, bo1.y), texel, 1.0 - texel)).r;
+    dh = (hr1 - hl1) * 0.72 + (hu1 - hd1) * 0.68;
+    if (emboss > 0.001) {
+      vec2 bo2 = max(2.0, fscale * 1.45) * texel;
+      float hr2 = texture(u_paper, clamp(pc + vec2(bo2.x, 0.0), texel, 1.0 - texel)).r;
+      float hl2 = texture(u_paper, clamp(pc - vec2(bo2.x, 0.0), texel, 1.0 - texel)).r;
+      float hu2 = texture(u_paper, clamp(pc + vec2(0.0, bo2.y), texel, 1.0 - texel)).r;
+      float hd2 = texture(u_paper, clamp(pc - vec2(0.0, bo2.y), texel, 1.0 - texel)).r;
+      emb_grad = vec2((hr1 - hl1) * 0.55 + (hr2 - hl2) * 0.85, (hu1 - hd1) * 0.55 + (hu2 - hd2) * 0.85);
+    }
+  }
+
+  /* Физическое смещение туши по склонам тиснёных волокон бумаги */
+  vec2 pc_ink = pc;
+  if (emboss > 0.001) {
+    pc_ink = clamp(pc + emb_grad * emboss * 1.9 * min(1.85, max(0.85, dpi_k * 0.55)) * texel, texel * 0.5, 1.0 - texel * 0.5);
+  }
+
+  vec4 press = texture(u_src, pc_ink);
+  vec4 blr = texture(u_blur, pc_ink);
+  vec3 press_rgb = press.rgb;
 
   /* Оптическая PSF сканера поверх печати (бархатистый край без ступенек) */
   float scan_soft = clamp(ink_a.x * 0.58 + ink_a.y * 0.65, 0.0, 0.94);
@@ -1747,20 +1867,64 @@ void main() {
     vec2 so7 = so * 0.7071;
     vec3 s_blur = (
       press_rgb * 0.24 +
-      (texture(u_src, clamp(pc + vec2(so.x, 0.0), texel, 1.0 - texel)).rgb +
-       texture(u_src, clamp(pc - vec2(so.x, 0.0), texel, 1.0 - texel)).rgb +
-       texture(u_src, clamp(pc + vec2(0.0, so.y), texel, 1.0 - texel)).rgb +
-       texture(u_src, clamp(pc - vec2(0.0, so.y), texel, 1.0 - texel)).rgb) * 0.12 +
-      (texture(u_src, clamp(pc + vec2( so7.x,  so7.y), texel, 1.0 - texel)).rgb +
-       texture(u_src, clamp(pc + vec2(-so7.x,  so7.y), texel, 1.0 - texel)).rgb +
-       texture(u_src, clamp(pc + vec2( so7.x, -so7.y), texel, 1.0 - texel)).rgb +
-       texture(u_src, clamp(pc + vec2(-so7.x, -so7.y), texel, 1.0 - texel)).rgb) * 0.07
+      (texture(u_src, clamp(pc_ink + vec2(so.x, 0.0), texel, 1.0 - texel)).rgb +
+       texture(u_src, clamp(pc_ink - vec2(so.x, 0.0), texel, 1.0 - texel)).rgb +
+       texture(u_src, clamp(pc_ink + vec2(0.0, so.y), texel, 1.0 - texel)).rgb +
+       texture(u_src, clamp(pc_ink - vec2(0.0, so.y), texel, 1.0 - texel)).rgb) * 0.12 +
+      (texture(u_src, clamp(pc_ink + vec2( so7.x,  so7.y), texel, 1.0 - texel)).rgb +
+       texture(u_src, clamp(pc_ink + vec2(-so7.x,  so7.y), texel, 1.0 - texel)).rgb +
+       texture(u_src, clamp(pc_ink + vec2( so7.x, -so7.y), texel, 1.0 - texel)).rgb +
+       texture(u_src, clamp(pc_ink + vec2(-so7.x, -so7.y), texel, 1.0 - texel)).rgb) * 0.07
     );
     press_rgb = mix(press_rgb, s_blur, scan_soft * 0.88);
   }
 
-  /* Цвет подложки бумаги, старение краёв, вкрапления древесной массы и боковой рельеф лампы */
+  /* Локальное пятнистое размытие «как в движении» / потеря фокуса CIS при неплотном прижиме листа */
+  float mot_blur = clamp(scan_c.x, 0.0, 1.0);
+  if (mot_blur > 0.001) {
+    float m_patch = vnoise2(pc * 5.2, seed ^ 0x9e3779b9u, 163u) * 0.62
+                  + vnoise2(pc * 13.5, seed ^ 0x85ebca6bu, 167u) * 0.38;
+    float blur_zone = smoothstep(0.44, 0.82, m_patch) * mot_blur;
+    if (blur_zone > 0.005) {
+      /* Анизотропный смаз вдоль движения каретки (Y) с лёгким диагональным дрейфом */
+      float m_rad = (1.5 + 4.2 * blur_zone) * min(2.2, max(0.85, dpi_k * 0.56));
+      vec2 md = vec2(0.32, 0.95) * m_rad * texel;
+      vec2 md_p = vec2(-0.45, 0.15) * (m_rad * 0.52) * texel;
+      vec3 m_acc = (
+        press_rgb * 0.18 +
+        (texture(u_src, clamp(pc_ink + md * 0.35, texel, 1.0 - texel)).rgb +
+         texture(u_src, clamp(pc_ink - md * 0.35, texel, 1.0 - texel)).rgb) * 0.16 +
+        (texture(u_src, clamp(pc_ink + md * 0.85, texel, 1.0 - texel)).rgb +
+         texture(u_src, clamp(pc_ink - md * 0.85, texel, 1.0 - texel)).rgb) * 0.12 +
+        (texture(u_src, clamp(pc_ink + md * 1.35, texel, 1.0 - texel)).rgb +
+         texture(u_src, clamp(pc_ink - md * 1.35, texel, 1.0 - texel)).rgb) * 0.07 +
+        (texture(u_src, clamp(pc_ink + md_p, texel, 1.0 - texel)).rgb +
+         texture(u_src, clamp(pc_ink - md_p, texel, 1.0 - texel)).rgb) * 0.06
+      );
+      press_rgb = mix(press_rgb, m_acc, clamp(blur_zone * 0.88, 0.0, 0.92));
+    }
+  }
+
+  /* 2D хроматические аберрации CIS/оптики поверх PSF: тёплая R и холодная B микро-кайма на контурах */
+  float cis = clamp(scan_b.x, 0.0, 1.0);
+  if (cis > 0.001) {
+    float c_rad = (0.65 + 1.25 * cis) * min(2.0, max(0.90, dpi_k * 0.55));
+    vec2 c_off = vec2(0.95, 0.55) * c_rad * texel;
+    float r_s = texture(u_src, clamp(pc_ink + c_off, texel, 1.0 - texel)).r;
+    float b_s = texture(u_src, clamp(pc_ink - c_off, texel, 1.0 - texel)).b;
+    press_rgb.r = mix(press_rgb.r, r_s, cis * 0.58);
+    press_rgb.b = mix(press_rgb.b, b_s, cis * 0.58);
+  }
+
+  /* Цвет подложки бумаги, желтизна всего листа (paperYellow), старение краёв, щепа и рельеф/тиснение */
   vec3 p_col = paper_palette(paper_a.x) * clamp(paper_a.y, 0.5, 1.05);
+  float p_yellow = clamp(paper_c.x, 0.0, 1.0);
+  if (p_yellow > 0.001) {
+    /* Органическое пожелтение лигнина по всему листу с лёгкой пятнистостью старения */
+    float y_mottle = 0.84 + 0.32 * vnoise2(pc * 4.5, seed ^ 0x517cc1b7u, 173u);
+    vec3 y_tint = mix(vec3(1.0), vec3(0.985, 0.885, 0.645), clamp(p_yellow * y_mottle, 0.0, 1.0));
+    p_col *= y_tint;
+  }
   float edge_y = clamp(paper_b.z, 0.0, 1.0);
   if (edge_y > 0.001) {
     vec2 ec = abs(p - 0.5) * 2.0;
@@ -1769,22 +1933,12 @@ void main() {
     p_col = mix(p_col, aged, em * edge_y * 0.78);
   }
   if (pmap.a > 0.001) {
-    /* Тёпло-охристые древесные волоконца и крапинки в белой бумаге */
-    p_col = mix(p_col, p_col * vec3(0.72, 0.58, 0.38), pmap.a * 0.72);
+    /* Тёпло-рыжая древесная щепа и тёмные микро-волоконца в белой бумаге */
+    p_col = mix(p_col, p_col * vec3(0.68, 0.46, 0.25), pmap.a * 0.78);
   }
 
-  float fstr = clamp(paper_a.z, 0.0, 1.0);
-  float bump = clamp(paper_b.w, 0.0, 1.0);
-  float dh = 0.0;
-  if (bump > 0.001) {
-    vec2 bo = max(1.0, fscale * 0.55) * texel;
-    float hr = texture(u_paper, clamp(pc + vec2(bo.x, 0.0), texel, 1.0 - texel)).r;
-    float hl = texture(u_paper, clamp(pc - vec2(bo.x, 0.0), texel, 1.0 - texel)).r;
-    float hu = texture(u_paper, clamp(pc + vec2(0.0, bo.y), texel, 1.0 - texel)).r;
-    float hd = texture(u_paper, clamp(pc - vec2(0.0, bo.y), texel, 1.0 - texel)).r;
-    dh = (hr - hl) * 0.7 + (hu - hd) * 0.7;
-  }
-  float fib_mod = 1.0 + (pmap.r - 0.49) * 0.46 * fstr + dh * 0.48 * bump;
+  float emb_lit = (emb_grad.x * 0.80 + emb_grad.y * 0.60);
+  float fib_mod = 1.0 + (pmap.r - 0.49) * 0.46 * fstr + dh * 0.44 * bump + emb_lit * 0.60 * emboss;
   p_col = clamp(p_col * fib_mod, 0.0, 1.0);
 
   /* Эффект Юла–Нильсена (оптическая ловушка света в бумаге между плотными точками растра):
@@ -1808,10 +1962,36 @@ void main() {
   vec3 ink_lifted = press_rgb * (1.0 - ilift) + ilift * vec3(1.0, 0.96, 0.91);
   vec3 lin = to_linear(p_col) * to_linear(ink_lifted);
 
-  /* Войлочная текстура волокон и микрорельеф, просвечивающие поверх матовой чёрной туши */
-  if (fstr > 0.001 || bump > 0.001) {
-    float ink_fib = (pmap.r - 0.44) * 0.068 * fstr + dh * 0.048 * bump;
+  /* Войлочная текстура волокон и 3D-тиснение, просвечивающие поверх матовой чёрной туши */
+  if (fstr > 0.001 || bump > 0.001 || emboss > 0.001) {
+    float ink_fib = (pmap.r - 0.44) * 0.062 * fstr + dh * 0.042 * bump + emb_lit * 0.058 * emboss;
     lin = max(lin + vec3(1.0, 0.96, 0.92) * ink_fib * press.a, vec3(0.0));
+  }
+  /* Мелкая рыжая щепа частично заметна даже на поверхности тёмной краски (как на макро-скане) */
+  if (pmap.a > 0.05 && press.a > 0.2) {
+    lin = mix(lin, vec3(0.24, 0.09, 0.03), pmap.a * press.a * 0.42);
+  }
+
+  /* Ступенька экспозиции на горизонтальных швах CIS и вертикальные полосы датчика CIS */
+  lin *= cis_seam_gain;
+  if (cis_bands > 0.001) {
+    for (int vi = 0; vi < 6; vi++) {
+      uint vh = seed * 1597334677u ^ uint(vi + 1) * 668265263u;
+      if (rnd(vh, 179u) < 0.25 + 0.75 * cis_bands) {
+        float vx = 0.05 + 0.90 * rnd(vh, 181u);
+        float vw = (0.9 + 1.8 * rnd(vh, 191u)) * max(1.0, dpi_k * 0.5) * texel.x;
+        float dvx = abs(uv.x - vx);
+        if (dvx < vw * 2.5) {
+          float vm = exp(-0.5 * (dvx / vw) * (dvx / vw)) * cis_bands;
+          vec3 tint = vec3(
+            1.0 + (rnd(vh, 193u) - 0.5) * 0.22 * vm,
+            1.0 + (rnd(vh, 197u) - 0.5) * 0.16 * vm,
+            1.0 + (rnd(vh, 199u) - 0.5) * 0.22 * vm
+          );
+          lin *= tint;
+        }
+      }
+    }
   }
 
   /* Тень корешка переплёта и неравномерность лампы планшетного сканера */
@@ -2388,18 +2568,23 @@ if (typeof window !== 'undefined') {
    paper_field (кэш волокон/пор) → ink_press (растискивание/капилляры/просвет) →
    scan_blur (2D-рассеяние/ореол) → paper_scan (рельеф, корешок, CIS/CCD, Linear RGB). */
 
-const PAPER_SLOT_ORDER = ['p_time', 'p_ctrl', 'paper_a', 'paper_b', 'ink_a', 'ink_b', 'plate_a', 'scan_a', 'scan_b', 'p_rsv0'];
+const PAPER_SLOT_ORDER = [
+  'p_time', 'p_ctrl', 'paper_a', 'paper_b', 'paper_c',
+  'ink_a', 'ink_b', 'plate_a', 'scan_a', 'scan_b', 'scan_c', 'p_rsv0',
+];
 
 const PAPER_PARAM_LAYOUT = [
   ['simDpi', 'p_time', 2], ['seed', 'p_time', 3],
   ['mix', 'p_ctrl', 0], ['oneBitMode', 'p_ctrl', 1], ['gutterSide', 'p_ctrl', 2], ['colorMode', 'p_ctrl', 3],
   ['paperTone', 'paper_a', 0], ['paperBright', 'paper_a', 1], ['fiberStrength', 'paper_a', 2], ['fiberScale', 'paper_a', 3],
   ['grainAniso', 'paper_b', 0], ['pulpFlecks', 'paper_b', 1], ['edgeYellow', 'paper_b', 2], ['bumpLight', 'paper_b', 3],
+  ['paperYellow', 'paper_c', 0], ['emboss', 'paper_c', 1], ['edgeChew', 'paper_c', 2], ['woodSplinters', 'paper_c', 3],
   ['dotGain', 'ink_a', 0], ['feather', 'ink_a', 1], ['inkDensity', 'ink_a', 2], ['inkLift', 'ink_a', 3],
   ['pinholes', 'ink_b', 0], ['rollerSkips', 'ink_b', 1], ['inkPooling', 'ink_b', 2], ['inkHalo', 'ink_b', 3],
   ['plateMisreg', 'plate_a', 0], ['showThrough', 'plate_a', 1], ['backOffsetX', 'plate_a', 2], ['backScale', 'plate_a', 3],
   ['gutterShadow', 'scan_a', 0], ['gutterCurl', 'scan_a', 1], ['skew', 'scan_a', 2], ['lampVignette', 'scan_a', 3],
   ['cisFringe', 'scan_b', 0], ['scannerDust', 'scan_b', 1], ['scanNoise', 'scan_b', 2], ['contrast', 'scan_b', 3],
+  ['motionBlur', 'scan_c', 0], ['cisBands', 'scan_c', 1],
 ];
 
 const PAPER_UBO_FLOATS = PAPER_SLOT_ORDER.length * 4;
@@ -2408,102 +2593,126 @@ const PAPER_DEFAULTS = {
   mix: 1, seed: 1337, simDpi: 600, oneBitMode: 1, gutterSide: -1, colorMode: 0,
   paperTone: 1.0, paperBright: 0.96, fiberStrength: 0.45, fiberScale: 1.0,
   grainAniso: 0.55, pulpFlecks: 0.25, edgeYellow: 0.22, bumpLight: 0.32,
+  paperYellow: 0.0, emboss: 0.30, edgeChew: 0.25, woodSplinters: 0.20,
   dotGain: 0.35, feather: 0.28, inkDensity: 1.0, inkLift: 0.08,
   pinholes: 0.22, rollerSkips: 0.14, inkPooling: 0.18, inkHalo: 0.15,
   plateMisreg: 0, showThrough: 0.18, backOffsetX: 0.02, backScale: 1.0,
   gutterShadow: 0.20, gutterCurl: 0.12, skew: 0, lampVignette: 0.14,
-  cisFringe: 0.10, scannerDust: 0.12, scanNoise: 0.10, contrast: 1.04,
+  cisFringe: 0.14, scannerDust: 0.12, scanNoise: 0.10, contrast: 1.04,
+  motionBlur: 0.15, cisBands: 0.0,
 };
 
 const PAPER_PRESET_DEFS = [
   ['real', 'Журнал манги · senkashi', {
     simDpi: 600, oneBitMode: 1, colorMode: 0, paperTone: 2.85, paperBright: 0.94,
     fiberStrength: 0.65, fiberScale: 1.05, grainAniso: 0.72, pulpFlecks: 0.58, edgeYellow: 0.32, bumpLight: 0.38,
+    paperYellow: 0.22, emboss: 0.36, edgeChew: 0.38, woodSplinters: 0.45,
     dotGain: 0.52, feather: 0.42, inkDensity: 0.98, inkLift: 0.13,
     pinholes: 0.36, rollerSkips: 0.24, inkPooling: 0.14, inkHalo: 0.26,
     showThrough: 0.48, gutterShadow: 0.34, gutterCurl: 0.22, skew: 0.25, lampVignette: 0.18,
-    cisFringe: 0.12, scannerDust: 0.18, scanNoise: 0.16, contrast: 1.02,
-  }, 'Тонкая дешёвая журнальная бумага (Shonen Jump / senkashi): сильный просвет оборота, вкрапления массы, растискивание и проплешины.'],
+    cisFringe: 0.18, scannerDust: 0.18, scanNoise: 0.16, contrast: 1.02,
+    motionBlur: 0.22, cisBands: 0.14,
+  }, 'Тонкая дешёвая журнальная бумага (Shonen Jump / senkashi): желтизна, щепа, просвет оборота, растискивание и проплешины.'],
   ['real', 'Танкобон 90-х · пожелтевший том', {
     simDpi: 600, oneBitMode: 1, colorMode: 0, paperTone: 1.15, paperBright: 0.95,
     fiberStrength: 0.44, fiberScale: 0.95, grainAniso: 0.55, pulpFlecks: 0.24, edgeYellow: 0.68, bumpLight: 0.28,
+    paperYellow: 0.48, emboss: 0.28, edgeChew: 0.26, woodSplinters: 0.28,
     dotGain: 0.34, feather: 0.25, inkDensity: 1.02, inkLift: 0.09,
     pinholes: 0.20, rollerSkips: 0.12, inkPooling: 0.12, inkHalo: 0.18,
     showThrough: 0.22, gutterShadow: 0.48, gutterCurl: 0.34, skew: -0.20, lampVignette: 0.22,
-    cisFringe: 0.08, scannerDust: 0.14, scanNoise: 0.12, contrast: 1.05,
-  }, 'Классический томик манги 90-х: пожелтевшие края, заметная тень и изгиб корешка, мягкое растискивание.'],
+    cisFringe: 0.14, scannerDust: 0.14, scanNoise: 0.12, contrast: 1.05,
+    motionBlur: 0.18, cisBands: 0.10,
+  }, 'Классический томик манги 90-х: пожелтение листа и краёв, тень и изгиб корешка, мягкое растискивание.'],
   ['real', 'Газетная печать · плохой прокат', {
     simDpi: 600, oneBitMode: 1, colorMode: 0, paperTone: 2.05, paperBright: 0.92,
     fiberStrength: 0.78, fiberScale: 1.25, grainAniso: 0.85, pulpFlecks: 0.72, edgeYellow: 0.38, bumpLight: 0.45,
+    paperYellow: 0.30, emboss: 0.48, edgeChew: 0.55, woodSplinters: 0.68,
     dotGain: 0.64, feather: 0.55, inkDensity: 0.92, inkLift: 0.17,
     pinholes: 0.48, rollerSkips: 0.56, inkPooling: 0.18, inkHalo: 0.32,
     showThrough: 0.52, gutterShadow: 0.18, gutterCurl: 0.10, skew: 0.45, lampVignette: 0.20,
-    cisFringe: 0.14, scannerDust: 0.28, scanNoise: 0.22, contrast: 0.98,
-  }, 'Грубая газетная бумага с сухими проплешинами валика, сильным растискиванием и матовым серым чёрным.'],
+    cisFringe: 0.22, scannerDust: 0.28, scanNoise: 0.22, contrast: 0.98,
+    motionBlur: 0.30, cisBands: 0.22,
+  }, 'Грубая газетная бумага с щепой, обгрызанным растром, сухими проплешинами валика и матовым серым чёрным.'],
   ['real', 'Макро 2400 DPI · чистый оттиск', {
     simDpi: 2400, oneBitMode: 1, colorMode: 0, paperTone: 0.06, paperBright: 0.98,
-    fiberStrength: 0.86, fiberScale: 0.92, grainAniso: 0.22, pulpFlecks: 0.24, edgeYellow: 0.04, bumpLight: 0.62,
-    dotGain: 0.36, feather: 0.46, inkDensity: 0.95, inkLift: 0.175,
+    fiberStrength: 0.86, fiberScale: 0.92, grainAniso: 0.22, pulpFlecks: 0.24, edgeYellow: 0.04, bumpLight: 0.48,
+    paperYellow: 0.0, emboss: 0.34, edgeChew: 0.46, woodSplinters: 0.36,
+    dotGain: 0.36, feather: 0.44, inkDensity: 0.95, inkLift: 0.175,
     pinholes: 0.18, rollerSkips: 0.04, inkPooling: 0.12, inkHalo: 0.20,
     showThrough: 0.05, gutterShadow: 0.04, gutterCurl: 0.0, skew: 0.0, lampVignette: 0.04,
-    cisFringe: 0.02, scannerDust: 0.05, scanNoise: 0.14, contrast: 1.02,
-  }, 'Калиброван по реальному 2400 DPI скану: войлочные волокна целлюлозы, оптическая PSF + Юл–Нильсен и тёплый матовый графит.'],
+    cisFringe: 0.28, scannerDust: 0.05, scanNoise: 0.14, contrast: 1.02,
+    motionBlur: 0.24, cisBands: 0.22,
+  }, 'Калиброван по реальному 2400 DPI скану: пятнистый войлок с тиснением, обгрызанный край узора, локальный смаз, ХА и полосы CIS.'],
   ['real', 'Макро 2400 DPI · старый оттиск', {
-    simDpi: 2400, oneBitMode: 1, colorMode: 0, paperTone: 1.35, paperBright: 0.93,
-    fiberStrength: 0.92, fiberScale: 1.05, grainAniso: 0.55, pulpFlecks: 0.52, edgeYellow: 0.28, bumpLight: 0.68,
-    dotGain: 0.54, feather: 0.50, inkDensity: 0.94, inkLift: 0.18,
-    pinholes: 0.38, rollerSkips: 0.22, inkPooling: 0.24, inkHalo: 0.42,
+    simDpi: 2400, oneBitMode: 1, colorMode: 0, paperTone: 1.15, paperBright: 0.94,
+    fiberStrength: 0.92, fiberScale: 1.05, grainAniso: 0.42, pulpFlecks: 0.52, edgeYellow: 0.32, bumpLight: 0.64,
+    paperYellow: 0.46, emboss: 0.62, edgeChew: 0.62, woodSplinters: 0.58,
+    dotGain: 0.52, feather: 0.50, inkDensity: 0.94, inkLift: 0.18,
+    pinholes: 0.38, rollerSkips: 0.22, inkPooling: 0.24, inkHalo: 0.40,
     showThrough: 0.16, gutterShadow: 0.12, gutterCurl: 0.05, skew: 0.12, lampVignette: 0.12,
-    cisFringe: 0.06, scannerDust: 0.22, scanNoise: 0.22, contrast: 1.02,
-  }, 'Рыхлая бумага при 2400 DPI: выраженная войлочная фактура, мягкие капиллярные края 1-bit растра, тёплый графит и ореол связующего.'],
+    cisFringe: 0.38, scannerDust: 0.22, scanNoise: 0.22, contrast: 1.02,
+    motionBlur: 0.48, cisBands: 0.45,
+  }, 'Пожелтевшая рыхлая бумага при 2400 DPI: глубокое тиснение, щепа, обгрызанный растр, локальный смаз и сбои CIS-сканера.'],
   ['real', 'Ксерокс / додзинси 90-х', {
     simDpi: 600, oneBitMode: 1, colorMode: 0, paperTone: 0.25, paperBright: 0.98,
     fiberStrength: 0.28, fiberScale: 0.9, grainAniso: 0.40, pulpFlecks: 0.10, edgeYellow: 0.08, bumpLight: 0.18,
+    paperYellow: 0.06, emboss: 0.14, edgeChew: 0.32, woodSplinters: 0.12,
     dotGain: 0.46, feather: 0.18, inkDensity: 1.18, inkLift: 0.06,
     pinholes: 0.42, rollerSkips: 0.62, inkPooling: 0.06, inkHalo: 0.05,
     showThrough: 0.06, gutterShadow: 0.26, gutterCurl: 0.10, skew: 0.75, lampVignette: 0.16,
-    cisFringe: 0.06, scannerDust: 0.48, scanNoise: 0.24, contrast: 1.24,
+    cisFringe: 0.08, scannerDust: 0.48, scanNoise: 0.24, contrast: 1.24,
+    motionBlur: 0.12, cisBands: 0.28,
   }, 'Жёсткий копир: тонерные полосы непропечатки на плашках, пыль стекла, перекос и высокий контраст.'],
   ['color', 'Ризограф (2 цвета · сдвиг)', {
     simDpi: 600, oneBitMode: 0, colorMode: 1, paperTone: 0.95, paperBright: 0.96,
     fiberStrength: 0.62, fiberScale: 1.1, grainAniso: 0.45, pulpFlecks: 0.22, edgeYellow: 0.14, bumpLight: 0.42,
+    paperYellow: 0.12, emboss: 0.38, edgeChew: 0.30, woodSplinters: 0.24,
     dotGain: 0.38, feather: 0.32, inkDensity: 0.95, inkLift: 0.11,
     pinholes: 0.34, rollerSkips: 0.22, inkPooling: 0.22, inkHalo: 0.18,
     plateMisreg: 2.4, showThrough: 0.14, gutterShadow: 0.08, gutterCurl: 0.0, skew: 0.30, lampVignette: 0.12,
-    cisFringe: 0.08, scannerDust: 0.16, scanNoise: 0.16, contrast: 1.02,
+    cisFringe: 0.10, scannerDust: 0.16, scanNoise: 0.16, contrast: 1.02,
+    motionBlur: 0.10, cisBands: 0.08,
   }, 'Смещение цветных форм (misregistration), матовая пористая краска и фактурная бумага.'],
   ['color', 'Старая цветная обложка · офсет', {
     simDpi: 600, oneBitMode: 0, colorMode: 1, paperTone: 0.75, paperBright: 0.97,
     fiberStrength: 0.30, fiberScale: 0.85, grainAniso: 0.35, pulpFlecks: 0.08, edgeYellow: 0.42, bumpLight: 0.22,
+    paperYellow: 0.24, emboss: 0.18, edgeChew: 0.16, woodSplinters: 0.12,
     dotGain: 0.22, feather: 0.14, inkDensity: 1.0, inkLift: 0.06,
     pinholes: 0.10, rollerSkips: 0.08, inkPooling: 0.10, inkHalo: 0.12,
     plateMisreg: 1.2, showThrough: 0.04, gutterShadow: 0.22, gutterCurl: 0.12, skew: -0.15, lampVignette: 0.20,
-    cisFringe: 0.18, scannerDust: 0.16, scanNoise: 0.12, contrast: 1.04,
-  }, 'Цветной офсет 80–90-х: лёгкое смещение пластин, пожелтение краёв и мягкий скан.'],
+    cisFringe: 0.24, scannerDust: 0.16, scanNoise: 0.12, contrast: 1.04,
+    motionBlur: 0.14, cisBands: 0.10,
+  }, 'Цветной офсет 80–90-х: лёгкое смещение пластин, пожелтение, хроматика и мягкий скан.'],
   ['color', 'Вставка манги · ч/б + красный', {
     simDpi: 600, oneBitMode: 0, colorMode: 2, paperTone: 2.55, paperBright: 0.95,
     fiberStrength: 0.58, fiberScale: 1.0, grainAniso: 0.65, pulpFlecks: 0.42, edgeYellow: 0.26, bumpLight: 0.34,
+    paperYellow: 0.25, emboss: 0.32, edgeChew: 0.34, woodSplinters: 0.38,
     dotGain: 0.44, feather: 0.34, inkDensity: 1.0, inkLift: 0.11,
     pinholes: 0.28, rollerSkips: 0.18, inkPooling: 0.16, inkHalo: 0.22,
     plateMisreg: 1.6, showThrough: 0.36, gutterShadow: 0.28, gutterCurl: 0.18, skew: 0.20, lampVignette: 0.16,
-    cisFringe: 0.10, scannerDust: 0.18, scanNoise: 0.14, contrast: 1.04,
+    cisFringe: 0.14, scannerDust: 0.18, scanNoise: 0.14, contrast: 1.04,
+    motionBlur: 0.16, cisBands: 0.10,
   }, 'Двухцветная страница журнала манги (чёрная + красная форма) на дешёвой бумаге с просветом.'],
   ['art', 'Тушь на акварельной бумаге', {
     simDpi: 1200, oneBitMode: 0, colorMode: 1, paperTone: 0.85, paperBright: 0.98,
     fiberStrength: 0.72, fiberScale: 1.55, grainAniso: 0.20, pulpFlecks: 0.14, edgeYellow: 0.12, bumpLight: 0.78,
+    paperYellow: 0.10, emboss: 0.76, edgeChew: 0.42, woodSplinters: 0.22,
     dotGain: 0.24, feather: 0.48, inkDensity: 1.02, inkLift: 0.06,
     pinholes: 0.18, rollerSkips: 0.04, inkPooling: 0.72, inkHalo: 0.28,
     plateMisreg: 0.0, showThrough: 0.0, gutterShadow: 0.0, gutterCurl: 0.0, skew: 0.0, lampVignette: 0.10,
     cisFringe: 0.0, scannerDust: 0.05, scanNoise: 0.06, contrast: 1.02,
-  }, 'Плотная фактурная бумага холодного прессования, краевые наплывы туши/акварели (ink pooling) и капиллярный край.'],
+    motionBlur: 0.0, cisBands: 0.0,
+  }, 'Плотная фактурная бумага холодного прессования, глубокое тиснение, краевые наплывы туши и капиллярный край.'],
   ['art', 'Затёртый фанзин · скан с переплёта', {
     simDpi: 600, oneBitMode: 1, colorMode: 0, paperTone: 1.80, paperBright: 0.92,
     fiberStrength: 0.68, fiberScale: 1.1, grainAniso: 0.60, pulpFlecks: 0.55, edgeYellow: 0.78, bumpLight: 0.46,
+    paperYellow: 0.58, emboss: 0.44, edgeChew: 0.46, woodSplinters: 0.52,
     dotGain: 0.46, feather: 0.38, inkDensity: 0.96, inkLift: 0.14,
     pinholes: 0.38, rollerSkips: 0.44, inkPooling: 0.20, inkHalo: 0.24,
     showThrough: 0.40, gutterShadow: 0.74, gutterCurl: 0.55, skew: -0.75, lampVignette: 0.34,
-    cisFringe: 0.22, scannerDust: 0.52, scanNoise: 0.24, contrast: 1.08,
-  }, 'Сильно потрёпанный скан из переплёта: глубокая тень корешка, загнутый край, пыль и выцветшая бумага.'],
+    cisFringe: 0.34, scannerDust: 0.52, scanNoise: 0.24, contrast: 1.08,
+    motionBlur: 0.44, cisBands: 0.48,
+  }, 'Сильно потрёпанный скан из переплёта: пожелтение, глубокая тень корешка, локальный смаз и баги CIS-сканера.'],
   ['art', 'Без обработки', { mix: 0 }, 'Исходник без изменений.'],
 ];
 
@@ -2709,7 +2918,7 @@ class PaperPrint {
     const fk = [
       this.size.w, this.size.h, this.params.seed, this.params.simDpi,
       this.params.fiberScale, this.params.grainAniso, this.params.pulpFlecks,
-      this.params.pinholes, this.params.rollerSkips,
+      this.params.woodSplinters, this.params.pinholes, this.params.rollerSkips,
     ].join('|');
     this._pack(this.size.w, this.size.h);
     this.data[R] = 1 / this.size.w;
@@ -3135,17 +3344,21 @@ if (typeof window !== 'undefined') {
     ],
     paper: [
       ['paperTone', 'Тон (0 бел · 1 крем · 2 газ · 3 senkashi)', 0, 3, 0.05],
+      ['paperYellow', 'Желтизна бумаги', 0, 1, 0.01],
       ['paperBright', 'Светлота бумаги', 0.65, 1.0, 0.01],
       ['fiberStrength', 'Фактура волокон', 0, 1, 0.01],
       ['fiberScale', 'Масштаб волокон', 0.4, 3.0, 0.05],
       ['grainAniso', 'Направленность волокон', 0, 1, 0.01],
+      ['emboss', 'Тиснение рельефа бумаги', 0, 1, 0.01],
+      ['bumpLight', 'Рельеф под лампой сканера', 0, 1, 0.01],
+      ['woodSplinters', 'Щепа и мелкие волокна-пылинки', 0, 1, 0.01],
       ['pulpFlecks', 'Вкрапления древесной массы', 0, 1, 0.01],
       ['edgeYellow', 'Пожелтение краёв листа', 0, 1, 0.01],
-      ['bumpLight', 'Рельеф под лампой сканера', 0, 1, 0.01],
     ],
     ink: [
       ['dotGain', 'Растискивание растра (dot gain)', 0, 1, 0.01],
       ['feather', 'Капиллярные потёки по волокнам', 0, 1, 0.01],
+      ['edgeChew', 'Обгрызанный край узора', 0, 1, 0.01],
       ['inkDensity', 'Насыщенность туши', 0.5, 1.3, 0.01],
       ['inkLift', 'Матовый чёрный (подъём)', 0, 0.25, 0.005],
       ['pinholes', 'Микропоры на заливках (pinholes)', 0, 1, 0.01],
@@ -3165,7 +3378,9 @@ if (typeof window !== 'undefined') {
       ['gutterCurl', 'Изгиб страницы у корешка', 0, 1, 0.01],
       ['skew', 'Перекос листа (°)', -1.5, 1.5, 0.05],
       ['lampVignette', 'Неравномерность лампы сканера', 0, 1, 0.01],
-      ['cisFringe', 'Цветовая кайма CIS-датчика', 0, 1, 0.01],
+      ['motionBlur', 'Локальный смаз / расфокус скана', 0, 1, 0.01],
+      ['cisFringe', 'Хроматические аберрации (CIS/оптика)', 0, 1, 0.01],
+      ['cisBands', 'Баги CIS-сканера (полосы и сдвиг)', 0, 1, 0.01],
       ['scannerDust', 'Пыль и полоса стекла сканера', 0, 1, 0.01],
       ['scanNoise', 'Шум датчика сканера', 0, 1, 0.01],
       ['contrast', 'Контраст скана', 0.7, 1.5, 0.01],

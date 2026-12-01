@@ -7,11 +7,13 @@ layout(std140) uniform PaperParams {
   vec4 p_ctrl;   // x=mix  y=one_bit  z=gutter_side  w=color_mode
   vec4 paper_a;  // x=paper_tone  y=paper_bright  z=fiber_strength  w=fiber_scale
   vec4 paper_b;  // x=grain_aniso  y=pulp_flecks  z=edge_yellow  w=bump_light
+  vec4 paper_c;  // x=paper_yellow  y=emboss  z=edge_chew  w=wood_splinters
   vec4 ink_a;    // x=dot_gain  y=feather  z=ink_density  w=ink_lift
   vec4 ink_b;    // x=pinholes  y=roller_skips  z=ink_pooling  w=ink_halo
   vec4 plate_a;  // x=plate_misreg  y=show_through  z=back_offset_x  w=back_scale
   vec4 scan_a;   // x=gutter_shadow  y=gutter_curl  z=skew  w=lamp_vignette
   vec4 scan_b;   // x=cis_fringe  y=scanner_dust  z=scan_noise  w=contrast
+  vec4 scan_c;   // x=motion_blur  y=cis_bands  z=unused  w=unused
   vec4 p_rsv0;   // x=step.x  y=step.y  z=has_back_tex  w=unused
 };
 
@@ -36,6 +38,19 @@ uint hash_int(uint x) {
 
 float rnd(uint a, uint b) {
   return float(hash_int(a ^ hash_int(b))) * HASH_A;
+}
+
+float vnoise2(vec2 p, uint s, uint salt) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  uint ix = uint(max(i.x + 32768.0, 0.0));
+  uint iy = uint(max(i.y + 32768.0, 0.0));
+  float a = rnd(ix * 1973u ^ iy * 9277u ^ s, salt);
+  float b = rnd((ix + 1u) * 1973u ^ iy * 9277u ^ s, salt);
+  float c = rnd(ix * 1973u ^ (iy + 1u) * 9277u ^ s, salt);
+  float d = rnd((ix + 1u) * 1973u ^ (iy + 1u) * 9277u ^ s, salt);
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
 float to_linear1(float c) {
@@ -105,21 +120,69 @@ void main() {
     p.y += (p.y - 0.5) * g_zone * g_zone * g_curl * 0.035;
   }
 
-  vec2 pc = clamp(p, texel * 0.5, 1.0 - texel * 0.5);
-  vec4 press = texture(u_src, pc);
-  vec4 pmap = texture(u_paper, pc);
-  vec4 blr = texture(u_blur, pc);
-
-  /* Микро-цветовая кайма CIS/CCD сканера на контрастных вертикальных границах */
-  float cis = clamp(scan_b.x, 0.0, 1.0);
-  vec3 press_rgb = press.rgb;
-  if (cis > 0.001) {
-    float cdx = (0.45 + 0.75 * cis) * min(1.5, max(0.8, dpi_k * 0.45)) * texel.x;
-    float r_s = texture(u_src, clamp(pc + vec2(cdx, 0.0), texel, 1.0 - texel)).r;
-    float b_s = texture(u_src, clamp(pc - vec2(cdx, 0.0), texel, 1.0 - texel)).b;
-    press_rgb.r = mix(press_rgb.r, r_s, cis * 0.42);
-    press_rgb.b = mix(press_rgb.b, b_s, cis * 0.42);
+  /* Баги CIS-сканирования: горизонтальные швы сбоя шагового двигателя (сдвиг/сжатие строки + ступенька экспозиции) */
+  float cis_bands = clamp(scan_c.y, 0.0, 1.0);
+  float cis_seam_gain = 1.0;
+  if (cis_bands > 0.001) {
+    float band_px = max(1.6, 2.8 * min(2.2, max(0.85, dpi_k * 0.6)));
+    for (int bi = 0; bi < 5; bi++) {
+      uint bh = seed * 2654435761u ^ uint(bi + 1) * 374761393u;
+      if (rnd(bh, 131u) < 0.25 + 0.75 * cis_bands) {
+        float sy = 0.08 + 0.84 * rnd(bh, 137u);
+        float dy = p.y - sy;
+        float bh_uv = band_px * texel.y * (0.7 + 0.9 * rnd(bh, 139u));
+        float ady = abs(dy);
+        if (ady < bh_uv * 2.2) {
+          /* Резкий микро-скачок/поджатие строки по Y и боковой сдвиг каретки по X */
+          float w_seam = exp(-0.5 * (ady / bh_uv) * (ady / bh_uv));
+          float shear_dir = (rnd(bh, 149u) > 0.5) ? 1.0 : -1.0;
+          float shear_px = (0.7 + 2.1 * cis_bands) * min(2.2, max(0.9, dpi_k * 0.55));
+          p.y -= sign(dy) * w_seam * bh_uv * (0.55 * cis_bands);
+          p.x += shear_dir * w_seam * shear_px * texel.x;
+        }
+        /* Лёгкий перепад экспозиции полосы по границе сбоя (как на реальном CIS-скане) */
+        float step_w = smoothstep(-bh_uv * 1.2, bh_uv * 1.2, dy) * (1.0 - smoothstep(bh_uv * 1.2, 0.06 + bh_uv * 6.0, dy));
+        float g_sign = (rnd(bh, 151u) > 0.5) ? 1.0 : -1.0;
+        cis_seam_gain *= 1.0 + g_sign * step_w * cis_bands * 0.065;
+      }
+    }
   }
+
+  vec2 pc = clamp(p, texel * 0.5, 1.0 - texel * 0.5);
+  vec4 pmap = texture(u_paper, pc);
+
+  /* Двухмасштабный рельеф и 3D-тиснение бумаги (bumpLight + emboss) */
+  float fstr = clamp(paper_a.z, 0.0, 1.0);
+  float bump = clamp(paper_b.w, 0.0, 1.0);
+  float emboss = clamp(paper_c.y, 0.0, 1.0);
+  float dh = 0.0;
+  vec2 emb_grad = vec2(0.0);
+  if (bump > 0.001 || emboss > 0.001) {
+    vec2 bo1 = max(1.0, fscale * 0.55) * texel;
+    float hr1 = texture(u_paper, clamp(pc + vec2(bo1.x, 0.0), texel, 1.0 - texel)).r;
+    float hl1 = texture(u_paper, clamp(pc - vec2(bo1.x, 0.0), texel, 1.0 - texel)).r;
+    float hu1 = texture(u_paper, clamp(pc + vec2(0.0, bo1.y), texel, 1.0 - texel)).r;
+    float hd1 = texture(u_paper, clamp(pc - vec2(0.0, bo1.y), texel, 1.0 - texel)).r;
+    dh = (hr1 - hl1) * 0.72 + (hu1 - hd1) * 0.68;
+    if (emboss > 0.001) {
+      vec2 bo2 = max(2.0, fscale * 1.45) * texel;
+      float hr2 = texture(u_paper, clamp(pc + vec2(bo2.x, 0.0), texel, 1.0 - texel)).r;
+      float hl2 = texture(u_paper, clamp(pc - vec2(bo2.x, 0.0), texel, 1.0 - texel)).r;
+      float hu2 = texture(u_paper, clamp(pc + vec2(0.0, bo2.y), texel, 1.0 - texel)).r;
+      float hd2 = texture(u_paper, clamp(pc - vec2(0.0, bo2.y), texel, 1.0 - texel)).r;
+      emb_grad = vec2((hr1 - hl1) * 0.55 + (hr2 - hl2) * 0.85, (hu1 - hd1) * 0.55 + (hu2 - hd2) * 0.85);
+    }
+  }
+
+  /* Физическое смещение туши по склонам тиснёных волокон бумаги */
+  vec2 pc_ink = pc;
+  if (emboss > 0.001) {
+    pc_ink = clamp(pc + emb_grad * emboss * 1.9 * min(1.85, max(0.85, dpi_k * 0.55)) * texel, texel * 0.5, 1.0 - texel * 0.5);
+  }
+
+  vec4 press = texture(u_src, pc_ink);
+  vec4 blr = texture(u_blur, pc_ink);
+  vec3 press_rgb = press.rgb;
 
   /* Оптическая PSF сканера поверх печати (бархатистый край без ступенек) */
   float scan_soft = clamp(ink_a.x * 0.58 + ink_a.y * 0.65, 0.0, 0.94);
@@ -128,20 +191,64 @@ void main() {
     vec2 so7 = so * 0.7071;
     vec3 s_blur = (
       press_rgb * 0.24 +
-      (texture(u_src, clamp(pc + vec2(so.x, 0.0), texel, 1.0 - texel)).rgb +
-       texture(u_src, clamp(pc - vec2(so.x, 0.0), texel, 1.0 - texel)).rgb +
-       texture(u_src, clamp(pc + vec2(0.0, so.y), texel, 1.0 - texel)).rgb +
-       texture(u_src, clamp(pc - vec2(0.0, so.y), texel, 1.0 - texel)).rgb) * 0.12 +
-      (texture(u_src, clamp(pc + vec2( so7.x,  so7.y), texel, 1.0 - texel)).rgb +
-       texture(u_src, clamp(pc + vec2(-so7.x,  so7.y), texel, 1.0 - texel)).rgb +
-       texture(u_src, clamp(pc + vec2( so7.x, -so7.y), texel, 1.0 - texel)).rgb +
-       texture(u_src, clamp(pc + vec2(-so7.x, -so7.y), texel, 1.0 - texel)).rgb) * 0.07
+      (texture(u_src, clamp(pc_ink + vec2(so.x, 0.0), texel, 1.0 - texel)).rgb +
+       texture(u_src, clamp(pc_ink - vec2(so.x, 0.0), texel, 1.0 - texel)).rgb +
+       texture(u_src, clamp(pc_ink + vec2(0.0, so.y), texel, 1.0 - texel)).rgb +
+       texture(u_src, clamp(pc_ink - vec2(0.0, so.y), texel, 1.0 - texel)).rgb) * 0.12 +
+      (texture(u_src, clamp(pc_ink + vec2( so7.x,  so7.y), texel, 1.0 - texel)).rgb +
+       texture(u_src, clamp(pc_ink + vec2(-so7.x,  so7.y), texel, 1.0 - texel)).rgb +
+       texture(u_src, clamp(pc_ink + vec2( so7.x, -so7.y), texel, 1.0 - texel)).rgb +
+       texture(u_src, clamp(pc_ink + vec2(-so7.x, -so7.y), texel, 1.0 - texel)).rgb) * 0.07
     );
     press_rgb = mix(press_rgb, s_blur, scan_soft * 0.88);
   }
 
-  /* Цвет подложки бумаги, старение краёв, вкрапления древесной массы и боковой рельеф лампы */
+  /* Локальное пятнистое размытие «как в движении» / потеря фокуса CIS при неплотном прижиме листа */
+  float mot_blur = clamp(scan_c.x, 0.0, 1.0);
+  if (mot_blur > 0.001) {
+    float m_patch = vnoise2(pc * 5.2, seed ^ 0x9e3779b9u, 163u) * 0.62
+                  + vnoise2(pc * 13.5, seed ^ 0x85ebca6bu, 167u) * 0.38;
+    float blur_zone = smoothstep(0.44, 0.82, m_patch) * mot_blur;
+    if (blur_zone > 0.005) {
+      /* Анизотропный смаз вдоль движения каретки (Y) с лёгким диагональным дрейфом */
+      float m_rad = (1.5 + 4.2 * blur_zone) * min(2.2, max(0.85, dpi_k * 0.56));
+      vec2 md = vec2(0.32, 0.95) * m_rad * texel;
+      vec2 md_p = vec2(-0.45, 0.15) * (m_rad * 0.52) * texel;
+      vec3 m_acc = (
+        press_rgb * 0.18 +
+        (texture(u_src, clamp(pc_ink + md * 0.35, texel, 1.0 - texel)).rgb +
+         texture(u_src, clamp(pc_ink - md * 0.35, texel, 1.0 - texel)).rgb) * 0.16 +
+        (texture(u_src, clamp(pc_ink + md * 0.85, texel, 1.0 - texel)).rgb +
+         texture(u_src, clamp(pc_ink - md * 0.85, texel, 1.0 - texel)).rgb) * 0.12 +
+        (texture(u_src, clamp(pc_ink + md * 1.35, texel, 1.0 - texel)).rgb +
+         texture(u_src, clamp(pc_ink - md * 1.35, texel, 1.0 - texel)).rgb) * 0.07 +
+        (texture(u_src, clamp(pc_ink + md_p, texel, 1.0 - texel)).rgb +
+         texture(u_src, clamp(pc_ink - md_p, texel, 1.0 - texel)).rgb) * 0.06
+      );
+      press_rgb = mix(press_rgb, m_acc, clamp(blur_zone * 0.88, 0.0, 0.92));
+    }
+  }
+
+  /* 2D хроматические аберрации CIS/оптики поверх PSF: тёплая R и холодная B микро-кайма на контурах */
+  float cis = clamp(scan_b.x, 0.0, 1.0);
+  if (cis > 0.001) {
+    float c_rad = (0.65 + 1.25 * cis) * min(2.0, max(0.90, dpi_k * 0.55));
+    vec2 c_off = vec2(0.95, 0.55) * c_rad * texel;
+    float r_s = texture(u_src, clamp(pc_ink + c_off, texel, 1.0 - texel)).r;
+    float b_s = texture(u_src, clamp(pc_ink - c_off, texel, 1.0 - texel)).b;
+    press_rgb.r = mix(press_rgb.r, r_s, cis * 0.58);
+    press_rgb.b = mix(press_rgb.b, b_s, cis * 0.58);
+  }
+
+  /* Цвет подложки бумаги, желтизна всего листа (paperYellow), старение краёв, щепа и рельеф/тиснение */
   vec3 p_col = paper_palette(paper_a.x) * clamp(paper_a.y, 0.5, 1.05);
+  float p_yellow = clamp(paper_c.x, 0.0, 1.0);
+  if (p_yellow > 0.001) {
+    /* Органическое пожелтение лигнина по всему листу с лёгкой пятнистостью старения */
+    float y_mottle = 0.84 + 0.32 * vnoise2(pc * 4.5, seed ^ 0x517cc1b7u, 173u);
+    vec3 y_tint = mix(vec3(1.0), vec3(0.985, 0.885, 0.645), clamp(p_yellow * y_mottle, 0.0, 1.0));
+    p_col *= y_tint;
+  }
   float edge_y = clamp(paper_b.z, 0.0, 1.0);
   if (edge_y > 0.001) {
     vec2 ec = abs(p - 0.5) * 2.0;
@@ -150,22 +257,12 @@ void main() {
     p_col = mix(p_col, aged, em * edge_y * 0.78);
   }
   if (pmap.a > 0.001) {
-    /* Тёпло-охристые древесные волоконца и крапинки в белой бумаге */
-    p_col = mix(p_col, p_col * vec3(0.72, 0.58, 0.38), pmap.a * 0.72);
+    /* Тёпло-рыжая древесная щепа и тёмные микро-волоконца в белой бумаге */
+    p_col = mix(p_col, p_col * vec3(0.68, 0.46, 0.25), pmap.a * 0.78);
   }
 
-  float fstr = clamp(paper_a.z, 0.0, 1.0);
-  float bump = clamp(paper_b.w, 0.0, 1.0);
-  float dh = 0.0;
-  if (bump > 0.001) {
-    vec2 bo = max(1.0, fscale * 0.55) * texel;
-    float hr = texture(u_paper, clamp(pc + vec2(bo.x, 0.0), texel, 1.0 - texel)).r;
-    float hl = texture(u_paper, clamp(pc - vec2(bo.x, 0.0), texel, 1.0 - texel)).r;
-    float hu = texture(u_paper, clamp(pc + vec2(0.0, bo.y), texel, 1.0 - texel)).r;
-    float hd = texture(u_paper, clamp(pc - vec2(0.0, bo.y), texel, 1.0 - texel)).r;
-    dh = (hr - hl) * 0.7 + (hu - hd) * 0.7;
-  }
-  float fib_mod = 1.0 + (pmap.r - 0.49) * 0.46 * fstr + dh * 0.48 * bump;
+  float emb_lit = (emb_grad.x * 0.80 + emb_grad.y * 0.60);
+  float fib_mod = 1.0 + (pmap.r - 0.49) * 0.46 * fstr + dh * 0.44 * bump + emb_lit * 0.60 * emboss;
   p_col = clamp(p_col * fib_mod, 0.0, 1.0);
 
   /* Эффект Юла–Нильсена (оптическая ловушка света в бумаге между плотными точками растра):
@@ -189,10 +286,36 @@ void main() {
   vec3 ink_lifted = press_rgb * (1.0 - ilift) + ilift * vec3(1.0, 0.96, 0.91);
   vec3 lin = to_linear(p_col) * to_linear(ink_lifted);
 
-  /* Войлочная текстура волокон и микрорельеф, просвечивающие поверх матовой чёрной туши */
-  if (fstr > 0.001 || bump > 0.001) {
-    float ink_fib = (pmap.r - 0.44) * 0.068 * fstr + dh * 0.048 * bump;
+  /* Войлочная текстура волокон и 3D-тиснение, просвечивающие поверх матовой чёрной туши */
+  if (fstr > 0.001 || bump > 0.001 || emboss > 0.001) {
+    float ink_fib = (pmap.r - 0.44) * 0.062 * fstr + dh * 0.042 * bump + emb_lit * 0.058 * emboss;
     lin = max(lin + vec3(1.0, 0.96, 0.92) * ink_fib * press.a, vec3(0.0));
+  }
+  /* Мелкая рыжая щепа частично заметна даже на поверхности тёмной краски (как на макро-скане) */
+  if (pmap.a > 0.05 && press.a > 0.2) {
+    lin = mix(lin, vec3(0.24, 0.09, 0.03), pmap.a * press.a * 0.42);
+  }
+
+  /* Ступенька экспозиции на горизонтальных швах CIS и вертикальные полосы датчика CIS */
+  lin *= cis_seam_gain;
+  if (cis_bands > 0.001) {
+    for (int vi = 0; vi < 6; vi++) {
+      uint vh = seed * 1597334677u ^ uint(vi + 1) * 668265263u;
+      if (rnd(vh, 179u) < 0.25 + 0.75 * cis_bands) {
+        float vx = 0.05 + 0.90 * rnd(vh, 181u);
+        float vw = (0.9 + 1.8 * rnd(vh, 191u)) * max(1.0, dpi_k * 0.5) * texel.x;
+        float dvx = abs(uv.x - vx);
+        if (dvx < vw * 2.5) {
+          float vm = exp(-0.5 * (dvx / vw) * (dvx / vw)) * cis_bands;
+          vec3 tint = vec3(
+            1.0 + (rnd(vh, 193u) - 0.5) * 0.22 * vm,
+            1.0 + (rnd(vh, 197u) - 0.5) * 0.16 * vm,
+            1.0 + (rnd(vh, 199u) - 0.5) * 0.22 * vm
+          );
+          lin *= tint;
+        }
+      }
+    }
   }
 
   /* Тень корешка переплёта и неравномерность лампы планшетного сканера */

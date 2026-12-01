@@ -7,11 +7,13 @@ layout(std140) uniform PaperParams {
   vec4 p_ctrl;
   vec4 paper_a;
   vec4 paper_b;
+  vec4 paper_c;
   vec4 ink_a;
   vec4 ink_b;
   vec4 plate_a;
   vec4 scan_a;
   vec4 scan_b;
+  vec4 scan_c;
   vec4 p_rsv0;
 };
 
