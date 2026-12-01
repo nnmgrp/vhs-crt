@@ -86,6 +86,7 @@ const checks = [
   ['P11 Бумага: обгрызанный край узора и щепа', (v) => typeof v['P11 edgeChew>4 w<=1 & woodSplinters>80'] === 'string'],
   ['P12 Бумага: локальный смаз и баги CIS-сканера', (v) => typeof v['P12 motionBlur>2 & cisBands>0.3'] === 'string'],
   ['P13 Бумага: пикселизация датчика и зелёно-пурпурная ХА', (v) => typeof v['P13 sensorPixel blocks & GM fringe'] === 'string'],
+  ['P14 Бумага: бесшовный тайловый PNG >5000 px по X и Y', (v) => typeof v['P14 tiled >5000px X/Y PNG & zero seam (<=2)'] === 'string'],
 ];
 const uiChecks = [
   ['R10 первый кадр сразу после загрузки', (v) => v['R10 nonblack px right after load (>0)'] > 0],

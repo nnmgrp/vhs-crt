@@ -197,7 +197,11 @@
 
   const pDpiBtn = $('#p-dpi');
   const p1BitBtn = $('#p-1bit');
+  const pCropBtn = $('#p-crop');
   const DPI_STEPS = [300, 600, 1200, 2400];
+  let paperCropMode = false;
+  const cropCenter = { x: 0.5, y: 0.5 };
+  let cropRect = null;
   function syncPaperButtons() {
     if (pDpiBtn) {
       pDpiBtn.textContent = 'DPI: ' + Math.round(PP.simDpi);
@@ -207,6 +211,10 @@
       const on = PP.oneBitMode >= 0.5;
       p1BitBtn.textContent = '1-bit: ' + (on ? 'вкл' : 'выкл');
       p1BitBtn.classList.toggle('active', on);
+    }
+    if (pCropBtn) {
+      pCropBtn.textContent = '1:1 кроп: ' + (paperCropMode ? 'вкл' : 'выкл');
+      pCropBtn.classList.toggle('active', paperCropMode);
     }
   }
 
@@ -419,7 +427,19 @@
   function showImage() {
     const eng = activeEngine();
     empty.classList.remove('show');
-    imeta.textContent = eng.size.w + ' × ' + eng.size.h + ' px';
+    if (activeTab === 'paper' && currentSource) {
+      const w0 = currentSource.width || currentSource.naturalWidth;
+      const h0 = currentSource.height || currentSource.naturalHeight;
+      if (paperCropMode && cropRect && (w0 > cropRect.width || h0 > cropRect.height)) {
+        imeta.textContent = w0 + ' × ' + h0 + ' px · 1:1 кроп (' + cropRect.width + '×' + cropRect.height + ')';
+      } else if (eng.previewScale < 0.999) {
+        imeta.textContent = w0 + ' × ' + h0 + ' px (превью ' + Math.round(eng.previewScale * 100) + '%, PNG 1:1)';
+      } else {
+        imeta.textContent = w0 + ' × ' + h0 + ' px';
+      }
+    } else {
+      imeta.textContent = eng.size.w + ' × ' + eng.size.h + ' px';
+    }
     stage.style.setProperty('--cw', eng.size.w + 'px');
     stage.style.setProperty('--ch', eng.size.h + 'px');
     if (origView && currentSource) {
@@ -427,10 +447,31 @@
       origView.height = eng.size.h;
       const og = origView.getContext('2d');
       og.clearRect(0, 0, origView.width, origView.height);
-      og.drawImage(currentSource, 0, 0, origView.width, origView.height);
+      if (activeTab === 'paper' && paperCropMode && cropRect) {
+        og.imageSmoothingEnabled = false;
+        og.drawImage(currentSource, cropRect.x, cropRect.y, cropRect.width, cropRect.height, 0, 0, origView.width, origView.height);
+      } else {
+        og.imageSmoothingEnabled = true;
+        og.drawImage(currentSource, 0, 0, origView.width, origView.height);
+      }
     }
     if (pending) { cancelAnimationFrame(pending); pending = 0; }
     eng.render();
+  }
+
+  function applyPaperSource(source) {
+    const w0 = source.width || source.naturalWidth;
+    const h0 = source.height || source.naturalHeight;
+    if (paperCropMode && (w0 > 1600 || h0 > 1600)) {
+      const cw = Math.min(w0, 1600);
+      const ch = Math.min(h0, 1600);
+      const ox = Math.round(cropCenter.x * Math.max(0, w0 - cw));
+      const oy = Math.round(cropCenter.y * Math.max(0, h0 - ch));
+      cropRect = paperApp.setCrop(source, ox, oy, cw, ch);
+    } else {
+      cropRect = null;
+      paperApp.setImage(source, 2400);
+    }
   }
 
   function loadSource(source, isUser) {
@@ -439,7 +480,7 @@
       currentSource = source;
       if (typeof isUser === 'boolean') userLoaded = isUser;
       if (activeTab === 'paper') {
-        paperApp.setImage(source, 2400);
+        applyPaperSource(source);
       } else {
         app.setImage(composeVhsSource(source), 1920);
       }
@@ -448,6 +489,15 @@
       err.textContent = String(e.message || e);
     }
   }
+
+  pCropBtn?.addEventListener('click', () => {
+    paperCropMode = !paperCropMode;
+    syncPaperButtons();
+    if (currentSource && activeTab === 'paper') {
+      applyPaperSource(currentSource);
+      showImage();
+    }
+  });
 
   function refreshVhsSource() {
     if (!currentSource || activeTab !== 'vhs') return;
@@ -503,20 +553,39 @@
     });
   }
 
-  /* Панорамирование сцены мышью при зуме (когда шторка выключена) */
+  /* Панорамирование сцены мышью при зуме ИЛИ перемещение окна 1:1 кропа по большому листу */
   let panState = null;
+  let cropDrag = null;
   stage.addEventListener('pointerdown', (e) => {
-    if (!stage.classList.contains('zoomed') || cwrap.classList.contains('split-on')) return;
+    if (cwrap.classList.contains('split-on')) return;
+    if (activeTab === 'paper' && paperCropMode && cropRect && !stage.classList.contains('zoomed') && currentSource) {
+      cropDrag = { id: e.pointerId, x: e.clientX, y: e.clientY, cx: cropCenter.x, cy: cropCenter.y };
+      stage.classList.add('panning');
+      stage.setPointerCapture(e.pointerId);
+      return;
+    }
+    if (!stage.classList.contains('zoomed')) return;
     panState = { id: e.pointerId, x: e.clientX, y: e.clientY, sl: stage.scrollLeft, st: stage.scrollTop };
     stage.classList.add('panning');
     stage.setPointerCapture(e.pointerId);
   });
   stage.addEventListener('pointermove', (e) => {
+    if (cropDrag && currentSource) {
+      const w0 = currentSource.width || currentSource.naturalWidth;
+      const h0 = currentSource.height || currentSource.naturalHeight;
+      const rx = Math.max(1, w0 - (cropRect ? cropRect.width : 1600));
+      const ry = Math.max(1, h0 - (cropRect ? cropRect.height : 1600));
+      cropCenter.x = Math.max(0, Math.min(1, cropDrag.cx - (e.clientX - cropDrag.x) * 3 / rx));
+      cropCenter.y = Math.max(0, Math.min(1, cropDrag.cy - (e.clientY - cropDrag.y) * 3 / ry));
+      applyPaperSource(currentSource);
+      showImage();
+      return;
+    }
     if (!panState) return;
     stage.scrollLeft = panState.sl - (e.clientX - panState.x);
     stage.scrollTop = panState.st - (e.clientY - panState.y);
   });
-  const endPan = () => { panState = null; stage.classList.remove('panning'); };
+  const endPan = () => { panState = null; cropDrag = null; stage.classList.remove('panning'); };
   stage.addEventListener('pointerup', endPan);
   stage.addEventListener('pointercancel', endPan);
 
@@ -729,12 +798,33 @@
     app.render();
   });
 
-  /* Экспорт PNG в полном разрешении до 4096 px для активной вкладки */
+  /* Экспорт PNG: для «Бумага и печать» — 1:1 без ограничения (тайловый рендер для >4096 px) */
   async function renderFull() {
     const eng = activeEngine();
     if (!currentSource) return eng.toBlob('image/png');
     const w0 = currentSource.width || currentSource.naturalWidth;
     const h0 = currentSource.height || currentSource.naturalHeight;
+    if (activeTab === 'paper') {
+      if (!paperCropMode && eng.previewScale >= 0.999 && eng.size.w === w0 && eng.size.h === h0) {
+        return eng.toBlob('image/png');
+      }
+      const prevMeta = imeta.textContent;
+      const off = document.createElement('canvas');
+      off.width = 2;
+      off.height = 2;
+      exporter = new PaperPrint(off);
+      try {
+        Object.assign(exporter.params, PP);
+        return await exporter.exportFullPng(currentSource, backSource, (done, total) => {
+          imeta.textContent = 'Экспорт ' + w0 + '×' + h0 + ': тайл ' + done + ' / ' + total + '…';
+        });
+      } finally {
+        imeta.textContent = prevMeta;
+        exporter.dispose();
+        exporter = null;
+      }
+    }
+
     const cap = Math.min(4096, Math.max(w0, h0));
     const same = eng.size.w >= Math.min(w0, cap) * 0.999;
     if (same) return eng.toBlob('image/png');
@@ -742,16 +832,10 @@
     const off = document.createElement('canvas');
     off.width = 2;
     off.height = 2;
-    exporter = activeTab === 'paper' ? new PaperPrint(off) : new VhsCrt(off);
+    exporter = new VhsCrt(off);
     try {
-      if (activeTab === 'paper') {
-        exporter.setImage(currentSource, 4096);
-        if (backSource) exporter.setBackImage(backSource);
-        Object.assign(exporter.params, PP);
-      } else {
-        exporter.setImage(composeVhsSource(currentSource), 4096);
-        Object.assign(exporter.params, P);
-      }
+      exporter.setImage(composeVhsSource(currentSource), 4096);
+      Object.assign(exporter.params, P);
       return await exporter.toBlob('image/png');
     } finally {
       exporter.dispose();
@@ -955,16 +1039,19 @@
         if (batchCancelled) break;
         imeta.textContent = 'Пакет: ' + (i + 1) + ' / ' + files.length + '…';
         const img = await decodeFile(files[i]);
+        let blob;
         if (tabSnap === 'paper') {
-          batchEx.setImage(img, 4096);
-          if (backSource) batchEx.setBackImage(backSource);
           Object.assign(batchEx.params, PP);
+          if (randSeed) batchEx.params.seed = ((baseSeed + i * 7919) % 99991) + 1;
+          blob = await batchEx.exportFullPng(img, backSource, (d, t) => {
+            imeta.textContent = 'Пакет ' + (i + 1) + '/' + files.length + ' · тайл ' + d + '/' + t + '…';
+          });
         } else {
           batchEx.setImage(composeVhsSource(img), 4096);
           Object.assign(batchEx.params, P);
+          if (randSeed) batchEx.params.seed = ((baseSeed + i * 7919) % 99991) + 1;
+          blob = await batchEx.toBlob('image/png');
         }
-        if (randSeed) batchEx.params.seed = ((baseSeed + i * 7919) % 99991) + 1;
-        const blob = await batchEx.toBlob('image/png');
         const data = new Uint8Array(await blob.arrayBuffer());
         const base = files[i].name.replace(/\.[^.]+$/, '') || ('art-' + (i + 1));
         let outName = base + suffix + '.png';

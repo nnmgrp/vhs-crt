@@ -14,6 +14,7 @@ layout(std140) uniform PaperParams {
   vec4 scan_a;
   vec4 scan_b;
   vec4 scan_c;
+  vec4 p_tile;
   vec4 p_rsv0;
 };
 

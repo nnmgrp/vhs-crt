@@ -4,7 +4,7 @@
 
 const PAPER_SLOT_ORDER = [
   'p_time', 'p_ctrl', 'paper_a', 'paper_b', 'paper_c',
-  'ink_a', 'ink_b', 'plate_a', 'scan_a', 'scan_b', 'scan_c', 'p_rsv0',
+  'ink_a', 'ink_b', 'plate_a', 'scan_a', 'scan_b', 'scan_c', 'p_tile', 'p_rsv0',
 ];
 
 const PAPER_PARAM_LAYOUT = [
@@ -242,10 +242,49 @@ class PaperPrint {
 
     this.size = { w: 2, h: 2 };
     this.half = { w: 2, h: 2 };
+    this.origSize = { w: 2, h: 2 };
+    this.tile = { ox: 0, oy: 0, fw: 2, fh: 2 };
+    this.previewScale = 1;
+    this.gpuMax = Math.min(
+      gl.getParameter(gl.MAX_TEXTURE_SIZE) || 4096,
+      gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) || 4096,
+    );
     this.params = Object.assign({}, PAPER_DEFAULTS);
     this.loaded = false;
     this.hasBack = false;
     this._fieldKey = '';
+  }
+
+  _downscaleClean(source, tw, th) {
+    const w0 = source.width || source.naturalWidth;
+    const h0 = source.height || source.naturalHeight;
+    let cur = source;
+    let cw = w0;
+    let ch = h0;
+    /* Пошаговое уменьшение по 0.5× убирает муар на 1-bit скринтонах при превью больших 2400 DPI листов */
+    while (cw > tw * 2 || ch > th * 2) {
+      const nw = Math.max(tw, Math.min(4096, Math.round(cw * 0.5)));
+      const nh = Math.max(th, Math.min(4096, Math.round(ch * 0.5)));
+      const tmp = document.createElement('canvas');
+      tmp.width = nw;
+      tmp.height = nh;
+      const g = tmp.getContext('2d');
+      g.imageSmoothingEnabled = true;
+      g.imageSmoothingQuality = 'high';
+      g.drawImage(cur, 0, 0, nw, nh);
+      cur = tmp;
+      cw = nw;
+      ch = nh;
+      if (nw === tw && nh === th) return cur;
+    }
+    const out = document.createElement('canvas');
+    out.width = tw;
+    out.height = th;
+    const g = out.getContext('2d');
+    g.imageSmoothingEnabled = true;
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(cur, 0, 0, tw, th);
+    return out;
   }
 
   _texture() {
@@ -275,41 +314,89 @@ class PaperPrint {
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
   }
 
+  _resizeTargets(w, h) {
+    const changed = this.size.w !== w || this.size.h !== h;
+    this.size = { w, h };
+    this.half = { w: Math.max(2, Math.round(w / 2)), h: Math.max(2, Math.round(h / 2)) };
+    if (changed) {
+      this.canvas.width = w;
+      this.canvas.height = h;
+      this._alloc(this.fieldTex, w, h);
+      this._alloc(this.pressTex, w, h);
+      this._alloc(this.blurTex, this.half.w, this.half.h);
+      this._fieldKey = '';
+    }
+  }
+
   setImage(source, maxSide) {
     const gl = this.gl;
     const w0 = source.width || source.naturalWidth;
     const h0 = source.height || source.naturalHeight;
-    let w = w0, h = h0;
-    const cap = maxSide || 4096;
-    const k = Math.min(1, cap / Math.max(w, h));
-    w = Math.max(2, Math.round(w * k));
-    h = Math.max(2, Math.round(h * k));
+    const cap = Math.min(maxSide || 4096, this.gpuMax);
+    const k = Math.min(1, cap / Math.max(w0, h0));
+    const w = Math.max(2, Math.round(w0 * k));
+    const h = Math.max(2, Math.round(h0 * k));
 
-    this.size = { w, h };
-    this.half = { w: Math.max(2, Math.round(w / 2)), h: Math.max(2, Math.round(h / 2)) };
-    this.canvas.width = w;
-    this.canvas.height = h;
+    this.origSize = { w: w0, h: h0 };
+    this.tile = { ox: 0, oy: 0, fw: w, fh: h };
+    this.previewScale = w / Math.max(1, w0);
+    this._resizeTargets(w, h);
+
+    /* Если исходник больше целевого превью (например, 14000 px 2400 DPI) —
+       мягко уменьшаем заранее, чтобы не было муара GL_NEAREST и ошибки MAX_TEXTURE_SIZE */
+    const upload = (w < w0 || h < h0) ? this._downscaleClean(source, w, h) : source;
+    gl.bindTexture(gl.TEXTURE_2D, this.srcTex);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, upload);
+
+    this.loaded = true;
+    return { width: w, height: h, origWidth: w0, origHeight: h0, scale: this.previewScale };
+  }
+
+  /* Вырезает 1:1 пиксельный фрагмент из огромного 2400 DPI исходника без масштабирования */
+  setCrop(source, ox, oy, cw, ch, tileCanvas) {
+    const gl = this.gl;
+    const w0 = source.width || source.naturalWidth;
+    const h0 = source.height || source.naturalHeight;
+    const sx = Math.max(0, Math.min(w0 - 2, Math.round(ox)));
+    const sy = Math.max(0, Math.min(h0 - 2, Math.round(oy)));
+    const sw = Math.max(2, Math.min(w0 - sx, Math.round(cw), this.gpuMax));
+    const sh = Math.max(2, Math.min(h0 - sy, Math.round(ch), this.gpuMax));
+
+    const cv = tileCanvas || document.createElement('canvas');
+    if (cv.width !== sw || cv.height !== sh) { cv.width = sw; cv.height = sh; }
+    const g = cv.getContext('2d');
+    g.imageSmoothingEnabled = false;
+    g.clearRect(0, 0, sw, sh);
+    g.drawImage(source, sx, sy, sw, sh, 0, 0, sw, sh);
+
+    this.origSize = { w: w0, h: h0 };
+    this.tile = { ox: sx, oy: h0 - (sy + sh), fw: w0, fh: h0 };
+    this.previewScale = 1;
+    this._resizeTargets(sw, sh);
 
     gl.bindTexture(gl.TEXTURE_2D, this.srcTex);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, source);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, cv);
 
-    this._alloc(this.fieldTex, w, h);
-    this._alloc(this.pressTex, w, h);
-    this._alloc(this.blurTex, this.half.w, this.half.h);
-    this._fieldKey = '';
     this.loaded = true;
-    return { width: w, height: h };
+    return { x: sx, y: sy, width: sw, height: sh };
   }
 
   setBackImage(source) {
     const gl = this.gl;
     if (!source) { this.hasBack = false; return; }
+    const w0 = source.width || source.naturalWidth;
+    const h0 = source.height || source.naturalHeight;
+    const cap = Math.min(2048, this.gpuMax);
+    const k = Math.min(1, cap / Math.max(w0, h0));
+    const upload = k < 1 ? this._downscaleClean(source, Math.max(2, Math.round(w0 * k)), Math.max(2, Math.round(h0 * k))) : source;
     gl.bindTexture(gl.TEXTURE_2D, this.backTex);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, source);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, upload);
     this.hasBack = true;
   }
 
@@ -320,8 +407,20 @@ class PaperPrint {
       const [name, slot, field] = PAPER_PARAM_LAYOUT[i];
       d[PAPER_SLOT_ORDER.indexOf(slot) * 4 + field] = this.params[name] ?? 0;
     }
+    /* В уменьшенном превью огромного листа масштабируем эффективный DPI и шаг пикселя датчика,
+       чтобы волокна и размытие соответствовали реальному масштабу полного листа */
+    if (this.previewScale < 0.999) {
+      d[2] = Math.max(150, (this.params.simDpi || 600) * this.previewScale);
+      const sc = PAPER_SLOT_ORDER.indexOf('scan_c') * 4;
+      if (d[sc + 2] > 1) d[sc + 2] = Math.max(0, d[sc + 2] * this.previewScale);
+    }
     d[0] = resW;
     d[1] = resH;
+    const T = PAPER_SLOT_ORDER.indexOf('p_tile') * 4;
+    d[T] = this.tile.ox;
+    d[T + 1] = this.tile.oy;
+    d[T + 2] = this.tile.fw;
+    d[T + 3] = this.tile.fh;
     const R = PAPER_SLOT_ORDER.indexOf('p_rsv0') * 4;
     d[R + 2] = this.hasBack ? 1 : 0;
     return d;
@@ -342,15 +441,16 @@ class PaperPrint {
     gl.disable(gl.BLEND);
     gl.bindVertexArray(this.vao);
 
-    /* Режим 1-bit входа: NEAREST на u_src сохраняет острые точки скринтонов до печати */
-    const filt = this.params.oneBitMode >= 0.5 ? gl.NEAREST : gl.LINEAR;
+    /* Режим 1-bit входа: NEAREST на 1:1 (фрагмент/экспорт), LINEAR на уменьшенном превью */
+    const filt = (this.params.oneBitMode >= 0.5 && this.previewScale >= 0.999) ? gl.NEAREST : gl.LINEAR;
     gl.bindTexture(gl.TEXTURE_2D, this.srcTex);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filt);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filt);
 
-    /* 1. Карта бумаги (кэшируется, перерисовывается только при смене параметров поля) */
+    /* 1. Карта бумаги (кэшируется, перерисовывается только при смене параметров поля или тайла) */
     const fk = [
-      this.size.w, this.size.h, this.params.seed, this.params.simDpi,
+      this.size.w, this.size.h, this.tile.ox, this.tile.oy,
+      this.previewScale.toFixed(4), this.params.seed, this.params.simDpi,
       this.params.fiberScale, this.params.grainAniso, this.params.pulpFlecks,
       this.params.woodSplinters, this.params.pinholes, this.params.rollerSkips,
     ].join('|');
@@ -424,6 +524,165 @@ class PaperPrint {
   toBlob(type, quality) {
     this.render();
     return new Promise((resolve) => this.canvas.toBlob(resolve, type || 'image/png', quality));
+  }
+
+  /* Бесшовный полноразмерный тайловый экспорт PNG без ограничения 4096/5000 px:
+     рендерит листы 2400 DPI (6000×9000, 12000×17000, 20000×28000+ px) тайлами с перекрытием
+     и пакует в потоковый PNG через встроенный CompressionStream('deflate'). */
+  async exportFullPng(source, backSource, onProgress) {
+    const w0 = source.width || source.naturalWidth;
+    const h0 = source.height || source.naturalHeight;
+    const singleCap = Math.min(this.gpuMax, 4096);
+    if (Math.max(w0, h0) <= singleCap && w0 * h0 <= 16777216) {
+      this.setImage(source, Math.max(w0, h0));
+      if (backSource) this.setBackImage(backSource);
+      return this.toBlob('image/png');
+    }
+
+    const gl = this.gl;
+    const skewPad = Math.abs(this.params.skew || 0) > 0.001
+      ? Math.min(512, Math.ceil(Math.abs(this.params.skew) * 0.0175 * Math.max(w0, h0) * 0.55))
+      : 0;
+    const pad = 96 + skewPad;
+    const tileX = Math.min(2048, Math.max(512, this.gpuMax - pad * 2 - 64));
+    const tileY = Math.min(tileX, Math.max(512, Math.floor(20000000 / Math.max(1, w0))));
+
+    /* Для просвета оборота (showThrough) кладём уменьшенную копию оборота (или самого листа) в backTex */
+    if (backSource) {
+      this.setBackImage(backSource);
+    } else if ((this.params.showThrough || 0) > 0.001) {
+      this.setBackImage(source);
+    }
+
+    const cols = Math.ceil(w0 / tileX);
+    const rows = Math.ceil(h0 / tileY);
+    const total = cols * rows;
+    let done = 0;
+
+    const tileCv = document.createElement('canvas');
+    const useStream = typeof CompressionStream !== 'undefined';
+
+    if (!useStream) {
+      const out = document.createElement('canvas');
+      out.width = w0;
+      out.height = h0;
+      const og = out.getContext('2d');
+      for (let ty = 0; ty < h0; ty += tileY) {
+        const ch = Math.min(tileY, h0 - ty);
+        for (let tx = 0; tx < w0; tx += tileX) {
+          const cw = Math.min(tileX, w0 - tx);
+          const sx0 = Math.max(0, tx - pad);
+          const sy0 = Math.max(0, ty - pad);
+          const sx1 = Math.min(w0, tx + cw + pad);
+          const sy1 = Math.min(h0, ty + ch + pad);
+          this.setCrop(source, sx0, sy0, sx1 - sx0, sy1 - sy0, tileCv);
+          this.render();
+          og.drawImage(this.canvas, tx - sx0, ty - sy0, cw, ch, tx, ty, cw, ch);
+          done++;
+          if (onProgress) onProgress(done, total);
+          await new Promise((r) => setTimeout(r, 0));
+        }
+      }
+      return new Promise((resolve) => out.toBlob(resolve, 'image/png'));
+    }
+
+    const cs = new CompressionStream('deflate');
+    const writer = cs.writable.getWriter();
+    const reader = cs.readable.getReader();
+    const zchunks = [];
+    let zlen = 0;
+    const drain = (async () => {
+      for (;;) {
+        const res = await reader.read();
+        if (res.done) break;
+        zchunks.push(res.value);
+        zlen += res.value.length;
+      }
+    })();
+    const rowStride = 1 + w0 * 3;
+    let rgbaBuf = new Uint8Array(0);
+
+    for (let ty = 0; ty < h0; ty += tileY) {
+      const ch = Math.min(tileY, h0 - ty);
+      const strip = new Uint8Array(ch * rowStride);
+      for (let tx = 0; tx < w0; tx += tileX) {
+        const cw = Math.min(tileX, w0 - tx);
+        const sx0 = Math.max(0, tx - pad);
+        const sy0 = Math.max(0, ty - pad);
+        const sx1 = Math.min(w0, tx + cw + pad);
+        const sy1 = Math.min(h0, ty + ch + pad);
+        this.setCrop(source, sx0, sy0, sx1 - sx0, sy1 - sy0, tileCv);
+        this.render();
+
+        const need = cw * ch * 4;
+        if (rgbaBuf.length < need) rgbaBuf = new Uint8Array(need);
+        const view = rgbaBuf.subarray(0, need);
+        const cropLeft = tx - sx0;
+        const cropBottom = sy1 - (ty + ch);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.readPixels(cropLeft, cropBottom, cw, ch, gl.RGBA, gl.UNSIGNED_BYTE, view);
+
+        /* Переворачиваем строки из WebGL (снизу вверх) в PNG (сверху вниз) и пишем RGB */
+        for (let r = 0; r < ch; r++) {
+          let srcOff = (ch - 1 - r) * cw * 4;
+          let dstOff = r * rowStride + 1 + tx * 3;
+          for (let c = 0; c < cw; c++) {
+            strip[dstOff] = view[srcOff];
+            strip[dstOff + 1] = view[srcOff + 1];
+            strip[dstOff + 2] = view[srcOff + 2];
+            srcOff += 4;
+            dstOff += 3;
+          }
+        }
+        done++;
+        if (onProgress) onProgress(done, total);
+        await new Promise((r) => setTimeout(r, 0));
+      }
+      await writer.write(strip);
+    }
+    await writer.close();
+    await drain;
+    const zbytes = new Uint8Array(zlen);
+    let zpos = 0;
+    for (let i = 0; i < zchunks.length; i++) {
+      zbytes.set(zchunks[i], zpos);
+      zpos += zchunks[i].length;
+    }
+
+    /* Сборка стандартного PNG (IHDR + IDAT + IEND) с CRC32 */
+    const crcTab = new Uint32Array(256);
+    for (let i = 0; i < 256; i++) {
+      let c = i;
+      for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+      crcTab[i] = c >>> 0;
+    }
+    const pngChunk = (typeStr, payload) => {
+      const len = payload.length;
+      const buf = new Uint8Array(12 + len);
+      const dv = new DataView(buf.buffer);
+      dv.setUint32(0, len, false);
+      for (let i = 0; i < 4; i++) buf[4 + i] = typeStr.charCodeAt(i);
+      buf.set(payload, 8);
+      let crc = 0xffffffff;
+      for (let i = 4; i < 8 + len; i++) crc = crcTab[(crc ^ buf[i]) & 0xff] ^ (crc >>> 8);
+      dv.setUint32(8 + len, (crc ^ 0xffffffff) >>> 0, false);
+      return buf;
+    };
+
+    const sig = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+    const ihdr = new Uint8Array(13);
+    const iv = new DataView(ihdr.buffer);
+    iv.setUint32(0, w0, false);
+    iv.setUint32(4, h0, false);
+    ihdr[8] = 8; // 8 бит на канал
+    ihdr[9] = 2; // RGB
+    const parts = [sig, pngChunk('IHDR', ihdr)];
+    const chunkMax = 4 * 1024 * 1024;
+    for (let off = 0; off < zbytes.length; off += chunkMax) {
+      parts.push(pngChunk('IDAT', zbytes.subarray(off, Math.min(zbytes.length, off + chunkMax))));
+    }
+    parts.push(pngChunk('IEND', new Uint8Array(0)));
+    return new Blob(parts, { type: 'image/png' });
   }
 
   dispose() {

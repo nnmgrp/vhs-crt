@@ -14,6 +14,7 @@ layout(std140) uniform PaperParams {
   vec4 scan_a;   // x=gutter_shadow  y=gutter_curl  z=skew  w=lamp_vignette
   vec4 scan_b;   // x=cis_fringe  y=scanner_dust  z=scan_noise  w=contrast
   vec4 scan_c;   // x=motion_blur  y=cis_bands  z=sensor_pixel  w=unused
+  vec4 p_tile;   // x=tile_ox  y=tile_oy  z=full_w  w=full_h
   vec4 p_rsv0;   // x=step.x  y=step.y  z=has_back_tex  w=unused
 };
 
@@ -55,7 +56,8 @@ vec2 rot2(vec2 v, float ca, float sa) {
 void main() {
   vec2 res = max(p_time.xy, vec2(1.0));
   vec2 uv = clamp(v_uv, 0.0, 1.0);
-  vec2 frag = uv * res;
+  /* Глобальные пиксельные координаты на полном листе — бесшовность тайлов на 2400 DPI */
+  vec2 frag = p_tile.xy + uv * res;
   uint seed = uint(max(p_time.w, 0.0)) + 1u;
 
   float dpi_k = clamp(p_time.z / 600.0, 0.4, 5.0);

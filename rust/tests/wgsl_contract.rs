@@ -146,7 +146,7 @@ mod naga_contract {
         let wgsl = naga::back::wgsl::write_string(&m, &info, naga::back::wgsl::WriterFlags::empty())
             .expect("wgsl");
         let fields = wgsl.matches("vec4<f32>").count();
-        assert!(fields >= 12, "в PaperParams ожидалось 12 vec4, получено {fields}");
-        assert_eq!(std::mem::size_of::<vhs_crt::PaperParams>(), 12 * 16);
+        assert!(fields >= 13, "в PaperParams ожидалось 13 vec4, получено {fields}");
+        assert_eq!(std::mem::size_of::<vhs_crt::PaperParams>(), 13 * 16);
     }
 }

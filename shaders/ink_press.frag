@@ -14,6 +14,7 @@ layout(std140) uniform PaperParams {
   vec4 scan_a;   // x=gutter_shadow  y=gutter_curl  z=skew  w=lamp_vignette
   vec4 scan_b;   // x=cis_fringe  y=scanner_dust  z=scan_noise  w=contrast
   vec4 scan_c;   // x=motion_blur  y=cis_bands  z=sensor_pixel  w=unused
+  vec4 p_tile;   // x=tile_ox  y=tile_oy  z=full_w  w=full_h
   vec4 p_rsv0;   // x=step.x  y=step.y  z=has_back_tex  w=unused
 };
 
@@ -184,20 +185,23 @@ void main() {
   ink_rgb = clamp(1.0 - ink_amt, 0.0, 1.0);
   ink_k = clamp(1.0 - luma709(ink_rgb), 0.0, 1.0);
 
-  /* Просвет обратной стороны листа (show-through) */
+  /* Просвет обратной стороны листа (show-through) в глобальных UV всего листа */
   if (show_thr > 0.001) {
+    vec2 full_res = max(p_tile.zw, res);
+    vec2 guv = (p_tile.xy + uv * res) / full_res;
     float bsc = max(plate_a.w, 0.5);
-    vec2 buv = vec2(1.0 - uv.x + plate_a.z, (uv.y - 0.5) / bsc + 0.5);
+    vec2 buv = vec2(1.0 - guv.x + plate_a.z, (guv.y - 0.5) / bsc + 0.5);
     if (buv.x >= 0.0 && buv.x <= 1.0 && buv.y >= 0.0 && buv.y <= 1.0) {
-      vec2 bo = vec2(2.2 * max(1.0, dpi_k * 0.75)) * texel;
+      vec2 btex = (p_rsv0.z > 0.5) ? (1.0 / full_res) : texel;
+      vec2 bo = vec2(2.2 * max(1.0, dpi_k * 0.75)) * btex;
       vec3 b0;
       if (p_rsv0.z > 0.5) {
         b0 = (
-          texture(u_back, clamp(buv, texel, 1.0 - texel)).rgb * 0.40 +
-          texture(u_back, clamp(buv + vec2(bo.x, 0.0), texel, 1.0 - texel)).rgb * 0.15 +
-          texture(u_back, clamp(buv - vec2(bo.x, 0.0), texel, 1.0 - texel)).rgb * 0.15 +
-          texture(u_back, clamp(buv + vec2(0.0, bo.y), texel, 1.0 - texel)).rgb * 0.15 +
-          texture(u_back, clamp(buv - vec2(0.0, bo.y), texel, 1.0 - texel)).rgb * 0.15
+          texture(u_back, clamp(buv, btex, 1.0 - btex)).rgb * 0.40 +
+          texture(u_back, clamp(buv + vec2(bo.x, 0.0), btex, 1.0 - btex)).rgb * 0.15 +
+          texture(u_back, clamp(buv - vec2(bo.x, 0.0), btex, 1.0 - btex)).rgb * 0.15 +
+          texture(u_back, clamp(buv + vec2(0.0, bo.y), btex, 1.0 - btex)).rgb * 0.15 +
+          texture(u_back, clamp(buv - vec2(0.0, bo.y), btex, 1.0 - btex)).rgb * 0.15
         );
       } else {
         b0 = (

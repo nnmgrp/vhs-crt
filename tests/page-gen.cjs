@@ -298,6 +298,35 @@ const M = srcMap(W, H); const top = M.top, bh = M.bh;
       }
     }
     log('P13 sensorPixel blocks & GM fringe', inBlockDiff === 0 && crossDiff > 500 && maxGM > 10 ? 'blk=0|x=' + crossDiff + '|gm=' + maxGM.toFixed(1) : false); }
+  // P14: полноразмерный тайловый экспорт >5000 px (5200×384 по X + 384×5200 по Y) и бесшовность на стыках 2048
+  { const checkTiled = async (BW, BH, cx, cy) => {
+      const bc = document.createElement('canvas'); bc.width = BW; bc.height = BH;
+      const bg = bc.getContext('2d');
+      bg.fillStyle = '#fff'; bg.fillRect(0, 0, BW, BH);
+      bg.fillStyle = '#000'; bg.fillRect(Math.max(0, cx - 100), Math.max(0, cy - 100), 200, 200);
+      Object.assign(paper.params, PNEUT, { simDpi: 2400, fiberStrength: 0.7, paperYellow: 0.35, dotGain: 0.35, emboss: 0.4, sensorPixel: 4, cisFringe: 0.3 });
+      const blob = await paper.exportFullPng(bc, null);
+      const url = URL.createObjectURL(blob);
+      const im = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+      URL.revokeObjectURL(url);
+      const cExp = document.createElement('canvas'); cExp.width = 128; cExp.height = 128;
+      cExp.getContext('2d').drawImage(im, cx - 64, cy - 64, 128, 128, 0, 0, 128, 128);
+      const dExp = cExp.getContext('2d').getImageData(0, 0, 128, 128).data;
+      paper.setCrop(bc, cx - 128, cy - 128, 256, 256);
+      paper.render();
+      const raw = new Uint8Array(128 * 128 * 4);
+      paper.gl.bindFramebuffer(paper.gl.FRAMEBUFFER, null);
+      paper.gl.readPixels(64, 64, 128, 128, paper.gl.RGBA, paper.gl.UNSIGNED_BYTE, raw);
+      let maxSeam = 0;
+      for (let r = 0; r < 128; r++) for (let c = 0; c < 128; c++) {
+        const a = (r * 128 + c) * 4, b = ((127 - r) * 128 + c) * 4;
+        for (let k = 0; k < 3; k++) maxSeam = Math.max(maxSeam, Math.abs(dExp[a + k] - raw[b + k]));
+      }
+      return { ok: im.naturalWidth === BW && im.naturalHeight === BH && maxSeam <= 2, w: im.naturalWidth, h: im.naturalHeight, seam: maxSeam };
+    };
+    const rx = await checkTiled(5200, 256, 2048, 128);
+    const ry = await checkTiled(256, 5200, 128, 2048);
+    log('P14 tiled >5000px X/Y PNG & zero seam (<=2)', rx.ok && ry.ok ? rx.w + 'x' + rx.h + '(' + rx.seam + ')|' + ry.w + 'x' + ry.h + '(' + ry.seam + ')' : false); }
   paper.dispose();
 }
 document.getElementById('out').textContent = JSON.stringify(R, null, 1);

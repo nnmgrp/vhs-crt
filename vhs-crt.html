@@ -177,6 +177,7 @@
     <button type="button" id="std" class="only-vhs">Стандарт: NTSC (240 линий)</button>
     <button type="button" id="p-dpi" class="only-paper" title="Физический масштаб волокон и растра (300 / 600 / 1200 / 2400 DPI)">DPI: 600</button>
     <button type="button" id="p-1bit" class="only-paper active" title="Сохранять острые 1-bit скринтоны (GL_NEAREST на входе)">1-bit: вкл</button>
+    <button type="button" id="p-crop" class="only-paper" title="Для больших 2400 DPI листов: превью 1:1 без сжатия (перетаскивайте область мышью)">1:1 кроп: выкл</button>
     <button type="button" id="p-back" class="only-paper" title="Загрузить отдельное изображение для просвета обратной стороны листа">Оборот</button>
     <button type="button" id="compare" title="Клик или удержание Пробел">Сравнить: до</button>
     <button type="button" id="split" title="Интерактивная шторка До / После на холсте">Шторка</button>
@@ -1261,6 +1262,7 @@ layout(std140) uniform PaperParams {
   vec4 scan_a;   // x=gutter_shadow  y=gutter_curl  z=skew  w=lamp_vignette
   vec4 scan_b;   // x=cis_fringe  y=scanner_dust  z=scan_noise  w=contrast
   vec4 scan_c;   // x=motion_blur  y=cis_bands  z=sensor_pixel  w=unused
+  vec4 p_tile;   // x=tile_ox  y=tile_oy  z=full_w  w=full_h
   vec4 p_rsv0;   // x=step.x  y=step.y  z=has_back_tex  w=unused
 };
 
@@ -1302,7 +1304,8 @@ vec2 rot2(vec2 v, float ca, float sa) {
 void main() {
   vec2 res = max(p_time.xy, vec2(1.0));
   vec2 uv = clamp(v_uv, 0.0, 1.0);
-  vec2 frag = uv * res;
+  /* Глобальные пиксельные координаты на полном листе — бесшовность тайлов на 2400 DPI */
+  vec2 frag = p_tile.xy + uv * res;
   uint seed = uint(max(p_time.w, 0.0)) + 1u;
 
   float dpi_k = clamp(p_time.z / 600.0, 0.4, 5.0);
@@ -1425,6 +1428,7 @@ layout(std140) uniform PaperParams {
   vec4 scan_a;   // x=gutter_shadow  y=gutter_curl  z=skew  w=lamp_vignette
   vec4 scan_b;   // x=cis_fringe  y=scanner_dust  z=scan_noise  w=contrast
   vec4 scan_c;   // x=motion_blur  y=cis_bands  z=sensor_pixel  w=unused
+  vec4 p_tile;   // x=tile_ox  y=tile_oy  z=full_w  w=full_h
   vec4 p_rsv0;   // x=step.x  y=step.y  z=has_back_tex  w=unused
 };
 
@@ -1595,20 +1599,23 @@ void main() {
   ink_rgb = clamp(1.0 - ink_amt, 0.0, 1.0);
   ink_k = clamp(1.0 - luma709(ink_rgb), 0.0, 1.0);
 
-  /* Просвет обратной стороны листа (show-through) */
+  /* Просвет обратной стороны листа (show-through) в глобальных UV всего листа */
   if (show_thr > 0.001) {
+    vec2 full_res = max(p_tile.zw, res);
+    vec2 guv = (p_tile.xy + uv * res) / full_res;
     float bsc = max(plate_a.w, 0.5);
-    vec2 buv = vec2(1.0 - uv.x + plate_a.z, (uv.y - 0.5) / bsc + 0.5);
+    vec2 buv = vec2(1.0 - guv.x + plate_a.z, (guv.y - 0.5) / bsc + 0.5);
     if (buv.x >= 0.0 && buv.x <= 1.0 && buv.y >= 0.0 && buv.y <= 1.0) {
-      vec2 bo = vec2(2.2 * max(1.0, dpi_k * 0.75)) * texel;
+      vec2 btex = (p_rsv0.z > 0.5) ? (1.0 / full_res) : texel;
+      vec2 bo = vec2(2.2 * max(1.0, dpi_k * 0.75)) * btex;
       vec3 b0;
       if (p_rsv0.z > 0.5) {
         b0 = (
-          texture(u_back, clamp(buv, texel, 1.0 - texel)).rgb * 0.40 +
-          texture(u_back, clamp(buv + vec2(bo.x, 0.0), texel, 1.0 - texel)).rgb * 0.15 +
-          texture(u_back, clamp(buv - vec2(bo.x, 0.0), texel, 1.0 - texel)).rgb * 0.15 +
-          texture(u_back, clamp(buv + vec2(0.0, bo.y), texel, 1.0 - texel)).rgb * 0.15 +
-          texture(u_back, clamp(buv - vec2(0.0, bo.y), texel, 1.0 - texel)).rgb * 0.15
+          texture(u_back, clamp(buv, btex, 1.0 - btex)).rgb * 0.40 +
+          texture(u_back, clamp(buv + vec2(bo.x, 0.0), btex, 1.0 - btex)).rgb * 0.15 +
+          texture(u_back, clamp(buv - vec2(bo.x, 0.0), btex, 1.0 - btex)).rgb * 0.15 +
+          texture(u_back, clamp(buv + vec2(0.0, bo.y), btex, 1.0 - btex)).rgb * 0.15 +
+          texture(u_back, clamp(buv - vec2(0.0, bo.y), btex, 1.0 - btex)).rgb * 0.15
         );
       } else {
         b0 = (
@@ -1644,6 +1651,7 @@ layout(std140) uniform PaperParams {
   vec4 scan_a;
   vec4 scan_b;
   vec4 scan_c;
+  vec4 p_tile;
   vec4 p_rsv0;
 };
 
@@ -1690,6 +1698,7 @@ layout(std140) uniform PaperParams {
   vec4 scan_a;   // x=gutter_shadow  y=gutter_curl  z=skew  w=lamp_vignette
   vec4 scan_b;   // x=cis_fringe  y=scanner_dust  z=scan_noise  w=contrast
   vec4 scan_c;   // x=motion_blur  y=cis_bands  z=sensor_pixel  w=unused
+  vec4 p_tile;   // x=tile_ox  y=tile_oy  z=full_w  w=full_h
   vec4 p_rsv0;   // x=step.x  y=step.y  z=has_back_tex  w=unused
 };
 
@@ -1774,26 +1783,31 @@ void main() {
   float dpi_k = clamp(p_time.z / 600.0, 0.4, 5.0);
   float fscale = max(0.3, paper_a.w) * dpi_k;
 
+  /* Глобальные координаты листа (для бесшовного тайлового рендера 2400 DPI 10000+ px) */
+  vec2 tile_off = p_tile.xy;
+  vec2 full_res = max(p_tile.zw, res);
+  vec2 full_texel = 1.0 / full_res;
+  vec2 gp = (tile_off + uv * res) / full_res;
+
   /* Геометрия скана: лёгкий перекос листа (skew) и изгиб страницы у корешка переплёта */
-  vec2 p = uv;
   float skew_deg = clamp(scan_a.z, -2.5, 2.5);
   if (abs(skew_deg) > 0.001) {
     float ang = skew_deg * 0.01745329;
     float ca = cos(ang);
     float sa = sin(ang);
-    vec2 q = (p - 0.5) * vec2(res.x / res.y, 1.0);
+    vec2 q = (gp - 0.5) * vec2(full_res.x / full_res.y, 1.0);
     vec2 rq = vec2(q.x * ca - q.y * sa, q.x * sa + q.y * ca);
-    p = rq * vec2(res.y / res.x, 1.0) + 0.5;
+    gp = rq * vec2(full_res.y / full_res.x, 1.0) + 0.5;
   }
 
   float g_side = p_ctrl.z;
-  float g_dist = (g_side > 0.2) ? (1.0 - p.x) : ((g_side < -0.2) ? p.x : min(p.x, 1.0 - p.x));
+  float g_dist = (g_side > 0.2) ? (1.0 - gp.x) : ((g_side < -0.2) ? gp.x : min(gp.x, 1.0 - gp.x));
   float g_zone = smoothstep(0.24, 0.0, g_dist);
   float g_curl = clamp(scan_a.y, 0.0, 1.0);
   if (g_curl > 0.001) {
-    float sign_x = (g_side > 0.2) ? -1.0 : ((g_side < -0.2) ? 1.0 : ((p.x < 0.5) ? 1.0 : -1.0));
-    p.x += sign_x * g_zone * g_zone * g_curl * 0.045;
-    p.y += (p.y - 0.5) * g_zone * g_zone * g_curl * 0.035;
+    float sign_x = (g_side > 0.2) ? -1.0 : ((g_side < -0.2) ? 1.0 : ((gp.x < 0.5) ? 1.0 : -1.0));
+    gp.x += sign_x * g_zone * g_zone * g_curl * 0.045;
+    gp.y += (gp.y - 0.5) * g_zone * g_zone * g_curl * 0.035;
   }
 
   /* Баги CIS-сканирования: горизонтальные швы сбоя шагового двигателя (сдвиг/сжатие строки + ступенька экспозиции) */
@@ -1805,16 +1819,16 @@ void main() {
       uint bh = seed * 2654435761u ^ uint(bi + 1) * 374761393u;
       if (rnd(bh, 131u) < 0.25 + 0.75 * cis_bands) {
         float sy = 0.08 + 0.84 * rnd(bh, 137u);
-        float dy = p.y - sy;
-        float bh_uv = band_px * texel.y * (0.7 + 0.9 * rnd(bh, 139u));
+        float dy = gp.y - sy;
+        float bh_uv = band_px * full_texel.y * (0.7 + 0.9 * rnd(bh, 139u));
         float ady = abs(dy);
         if (ady < bh_uv * 2.2) {
           /* Резкий микро-скачок/поджатие строки по Y и боковой сдвиг каретки по X */
           float w_seam = exp(-0.5 * (ady / bh_uv) * (ady / bh_uv));
           float shear_dir = (rnd(bh, 149u) > 0.5) ? 1.0 : -1.0;
           float shear_px = (0.7 + 2.1 * cis_bands) * min(2.2, max(0.9, dpi_k * 0.55));
-          p.y -= sign(dy) * w_seam * bh_uv * (0.55 * cis_bands);
-          p.x += shear_dir * w_seam * shear_px * texel.x;
+          gp.y -= sign(dy) * w_seam * bh_uv * (0.55 * cis_bands);
+          gp.x += shear_dir * w_seam * shear_px * full_texel.x;
         }
         /* Лёгкий перепад экспозиции полосы по границе сбоя (как на реальном CIS-скане) */
         float step_w = smoothstep(-bh_uv * 1.2, bh_uv * 1.2, dy) * (1.0 - smoothstep(bh_uv * 1.2, 0.06 + bh_uv * 6.0, dy));
@@ -1827,13 +1841,16 @@ void main() {
   /* Пикселизация датчика сканера (sensorPixel): квантование на дискретную сетку фотодиодов */
   float sensor_px = clamp(scan_c.z, 0.0, 16.0);
   bool pix_on = sensor_px > 1.01;
-  vec2 cell_id = floor(p * res);
+  vec2 gfrag = gp * full_res;
+  vec2 cell_id = floor(gfrag);
   if (pix_on) {
-    cell_id = floor(p * res / sensor_px);
-    p = (cell_id + 0.5) * sensor_px * texel;
+    cell_id = floor(gfrag / sensor_px);
+    gfrag = (cell_id + 0.5) * sensor_px;
+    gp = gfrag / full_res;
   }
 
-  vec2 pc = clamp(p, texel * 0.5, 1.0 - texel * 0.5);
+  vec2 p_loc = (gfrag - tile_off) / res;
+  vec2 pc = clamp(p_loc, texel * 0.5, 1.0 - texel * 0.5);
   vec4 pmap = texture(u_paper, pc);
   if (pix_on) {
     /* Интегрирование площади апертуры одного фотодиода сканера (2×2 суб-выборка) */
@@ -1910,8 +1927,8 @@ void main() {
   /* Локальное пятнистое размытие «как в движении» / потеря фокуса CIS при неплотном прижиме листа */
   float mot_blur = clamp(scan_c.x, 0.0, 1.0);
   if (mot_blur > 0.001) {
-    float m_patch = vnoise2(pc * 5.2, seed ^ 0x9e3779b9u, 163u) * 0.62
-                  + vnoise2(pc * 13.5, seed ^ 0x85ebca6bu, 167u) * 0.38;
+    float m_patch = vnoise2(gp * 5.2, seed ^ 0x9e3779b9u, 163u) * 0.62
+                  + vnoise2(gp * 13.5, seed ^ 0x85ebca6bu, 167u) * 0.38;
     float blur_zone = smoothstep(0.44, 0.82, m_patch) * mot_blur;
     if (blur_zone > 0.005) {
       /* Анизотропный смаз вдоль движения каретки (Y) с лёгким диагональным дрейфом */
@@ -1954,13 +1971,13 @@ void main() {
   float p_yellow = clamp(paper_c.x, 0.0, 1.0);
   if (p_yellow > 0.001) {
     /* Органическое пожелтение лигнина по всему листу с лёгкой пятнистостью старения */
-    float y_mottle = 0.84 + 0.32 * vnoise2(pc * 4.5, seed ^ 0x517cc1b7u, 173u);
+    float y_mottle = 0.84 + 0.32 * vnoise2(gp * 4.5, seed ^ 0x517cc1b7u, 173u);
     vec3 y_tint = mix(vec3(1.0), vec3(0.985, 0.885, 0.645), clamp(p_yellow * y_mottle, 0.0, 1.0));
     p_col *= y_tint;
   }
   float edge_y = clamp(paper_b.z, 0.0, 1.0);
   if (edge_y > 0.001) {
-    vec2 ec = abs(p - 0.5) * 2.0;
+    vec2 ec = abs(gp - 0.5) * 2.0;
     float em = smoothstep(0.35, 1.0, max(ec.x, ec.y));
     vec3 aged = p_col * vec3(0.96, 0.87, 0.68);
     p_col = mix(p_col, aged, em * edge_y * 0.78);
@@ -2012,8 +2029,8 @@ void main() {
       uint vh = seed * 1597334677u ^ uint(vi + 1) * 668265263u;
       if (rnd(vh, 179u) < 0.25 + 0.75 * cis_bands) {
         float vx = 0.05 + 0.90 * rnd(vh, 181u);
-        float vw = (0.9 + 1.8 * rnd(vh, 191u)) * max(1.0, max(dpi_k * 0.5, sensor_px * 0.6)) * texel.x;
-        float dvx = abs(pc.x - vx);
+        float vw = (0.9 + 1.8 * rnd(vh, 191u)) * max(1.0, max(dpi_k * 0.5, sensor_px * 0.6)) * full_texel.x;
+        float dvx = abs(gp.x - vx);
         if (dvx < vw * 2.5) {
           float vm = exp(-0.5 * (dvx / vw) * (dvx / vw)) * cis_bands;
           vec3 tint = vec3(
@@ -2034,7 +2051,7 @@ void main() {
   }
   float lvig = clamp(scan_a.w, 0.0, 1.0);
   if (lvig > 0.001) {
-    vec2 cc = p * 2.0 - 1.0;
+    vec2 cc = gp * 2.0 - 1.0;
     lin *= 1.0 - lvig * 0.28 * smoothstep(0.25, 1.35, length(cc));
   }
 
@@ -2042,13 +2059,13 @@ void main() {
 
   /* Пылинки на стекле и редкая тонкая вертикальная полоса калибровки CIS-датчика */
   float dust = clamp(scan_b.y, 0.0, 1.0);
-  vec2 frag = pix_on ? (pc * res) : (uv * res);
+  vec2 frag = pix_on ? gfrag : (tile_off + uv * res);
   if (dust > 0.001) {
     /* Вертикальная полоса пылинки на линейке сканера */
     uint st_s = seed ^ 0x45d9f3bu;
     float sx = 0.08 + 0.84 * rnd(st_s, 13u);
-    float sw = 1.1 * max(1.0, max(dpi_k * 0.5, sensor_px * 0.6)) * texel.x;
-    float d_st = abs(pc.x - sx);
+    float sw = 1.1 * max(1.0, max(dpi_k * 0.5, sensor_px * 0.6)) * full_texel.x;
+    float d_st = abs(gp.x - sx);
     if (d_st < sw * 2.5) {
       float sm = exp(-0.5 * (d_st / sw) * (d_st / sw)) * dust * 0.24;
       col = mix(col, vec3(0.88, 0.90, 0.92), sm);
@@ -2080,7 +2097,7 @@ void main() {
 
   /* Контраст скана и фон под перекошенным краем листа */
   col = (col - 0.5) * clamp(scan_b.w, 0.5, 2.0) + 0.5;
-  vec2 in_b = min(p, 1.0 - p);
+  vec2 in_b = min(gp, 1.0 - gp);
   float sheet_mask = smoothstep(-0.001, 0.001, min(in_b.x, in_b.y));
   col = mix(vec3(0.14, 0.14, 0.15), col, sheet_mask);
 
@@ -2604,7 +2621,7 @@ if (typeof window !== 'undefined') {
 
 const PAPER_SLOT_ORDER = [
   'p_time', 'p_ctrl', 'paper_a', 'paper_b', 'paper_c',
-  'ink_a', 'ink_b', 'plate_a', 'scan_a', 'scan_b', 'scan_c', 'p_rsv0',
+  'ink_a', 'ink_b', 'plate_a', 'scan_a', 'scan_b', 'scan_c', 'p_tile', 'p_rsv0',
 ];
 
 const PAPER_PARAM_LAYOUT = [
@@ -2842,10 +2859,49 @@ class PaperPrint {
 
     this.size = { w: 2, h: 2 };
     this.half = { w: 2, h: 2 };
+    this.origSize = { w: 2, h: 2 };
+    this.tile = { ox: 0, oy: 0, fw: 2, fh: 2 };
+    this.previewScale = 1;
+    this.gpuMax = Math.min(
+      gl.getParameter(gl.MAX_TEXTURE_SIZE) || 4096,
+      gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) || 4096,
+    );
     this.params = Object.assign({}, PAPER_DEFAULTS);
     this.loaded = false;
     this.hasBack = false;
     this._fieldKey = '';
+  }
+
+  _downscaleClean(source, tw, th) {
+    const w0 = source.width || source.naturalWidth;
+    const h0 = source.height || source.naturalHeight;
+    let cur = source;
+    let cw = w0;
+    let ch = h0;
+    /* Пошаговое уменьшение по 0.5× убирает муар на 1-bit скринтонах при превью больших 2400 DPI листов */
+    while (cw > tw * 2 || ch > th * 2) {
+      const nw = Math.max(tw, Math.min(4096, Math.round(cw * 0.5)));
+      const nh = Math.max(th, Math.min(4096, Math.round(ch * 0.5)));
+      const tmp = document.createElement('canvas');
+      tmp.width = nw;
+      tmp.height = nh;
+      const g = tmp.getContext('2d');
+      g.imageSmoothingEnabled = true;
+      g.imageSmoothingQuality = 'high';
+      g.drawImage(cur, 0, 0, nw, nh);
+      cur = tmp;
+      cw = nw;
+      ch = nh;
+      if (nw === tw && nh === th) return cur;
+    }
+    const out = document.createElement('canvas');
+    out.width = tw;
+    out.height = th;
+    const g = out.getContext('2d');
+    g.imageSmoothingEnabled = true;
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(cur, 0, 0, tw, th);
+    return out;
   }
 
   _texture() {
@@ -2875,41 +2931,89 @@ class PaperPrint {
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
   }
 
+  _resizeTargets(w, h) {
+    const changed = this.size.w !== w || this.size.h !== h;
+    this.size = { w, h };
+    this.half = { w: Math.max(2, Math.round(w / 2)), h: Math.max(2, Math.round(h / 2)) };
+    if (changed) {
+      this.canvas.width = w;
+      this.canvas.height = h;
+      this._alloc(this.fieldTex, w, h);
+      this._alloc(this.pressTex, w, h);
+      this._alloc(this.blurTex, this.half.w, this.half.h);
+      this._fieldKey = '';
+    }
+  }
+
   setImage(source, maxSide) {
     const gl = this.gl;
     const w0 = source.width || source.naturalWidth;
     const h0 = source.height || source.naturalHeight;
-    let w = w0, h = h0;
-    const cap = maxSide || 4096;
-    const k = Math.min(1, cap / Math.max(w, h));
-    w = Math.max(2, Math.round(w * k));
-    h = Math.max(2, Math.round(h * k));
+    const cap = Math.min(maxSide || 4096, this.gpuMax);
+    const k = Math.min(1, cap / Math.max(w0, h0));
+    const w = Math.max(2, Math.round(w0 * k));
+    const h = Math.max(2, Math.round(h0 * k));
 
-    this.size = { w, h };
-    this.half = { w: Math.max(2, Math.round(w / 2)), h: Math.max(2, Math.round(h / 2)) };
-    this.canvas.width = w;
-    this.canvas.height = h;
+    this.origSize = { w: w0, h: h0 };
+    this.tile = { ox: 0, oy: 0, fw: w, fh: h };
+    this.previewScale = w / Math.max(1, w0);
+    this._resizeTargets(w, h);
+
+    /* Если исходник больше целевого превью (например, 14000 px 2400 DPI) —
+       мягко уменьшаем заранее, чтобы не было муара GL_NEAREST и ошибки MAX_TEXTURE_SIZE */
+    const upload = (w < w0 || h < h0) ? this._downscaleClean(source, w, h) : source;
+    gl.bindTexture(gl.TEXTURE_2D, this.srcTex);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, upload);
+
+    this.loaded = true;
+    return { width: w, height: h, origWidth: w0, origHeight: h0, scale: this.previewScale };
+  }
+
+  /* Вырезает 1:1 пиксельный фрагмент из огромного 2400 DPI исходника без масштабирования */
+  setCrop(source, ox, oy, cw, ch, tileCanvas) {
+    const gl = this.gl;
+    const w0 = source.width || source.naturalWidth;
+    const h0 = source.height || source.naturalHeight;
+    const sx = Math.max(0, Math.min(w0 - 2, Math.round(ox)));
+    const sy = Math.max(0, Math.min(h0 - 2, Math.round(oy)));
+    const sw = Math.max(2, Math.min(w0 - sx, Math.round(cw), this.gpuMax));
+    const sh = Math.max(2, Math.min(h0 - sy, Math.round(ch), this.gpuMax));
+
+    const cv = tileCanvas || document.createElement('canvas');
+    if (cv.width !== sw || cv.height !== sh) { cv.width = sw; cv.height = sh; }
+    const g = cv.getContext('2d');
+    g.imageSmoothingEnabled = false;
+    g.clearRect(0, 0, sw, sh);
+    g.drawImage(source, sx, sy, sw, sh, 0, 0, sw, sh);
+
+    this.origSize = { w: w0, h: h0 };
+    this.tile = { ox: sx, oy: h0 - (sy + sh), fw: w0, fh: h0 };
+    this.previewScale = 1;
+    this._resizeTargets(sw, sh);
 
     gl.bindTexture(gl.TEXTURE_2D, this.srcTex);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, source);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, cv);
 
-    this._alloc(this.fieldTex, w, h);
-    this._alloc(this.pressTex, w, h);
-    this._alloc(this.blurTex, this.half.w, this.half.h);
-    this._fieldKey = '';
     this.loaded = true;
-    return { width: w, height: h };
+    return { x: sx, y: sy, width: sw, height: sh };
   }
 
   setBackImage(source) {
     const gl = this.gl;
     if (!source) { this.hasBack = false; return; }
+    const w0 = source.width || source.naturalWidth;
+    const h0 = source.height || source.naturalHeight;
+    const cap = Math.min(2048, this.gpuMax);
+    const k = Math.min(1, cap / Math.max(w0, h0));
+    const upload = k < 1 ? this._downscaleClean(source, Math.max(2, Math.round(w0 * k)), Math.max(2, Math.round(h0 * k))) : source;
     gl.bindTexture(gl.TEXTURE_2D, this.backTex);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, source);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, upload);
     this.hasBack = true;
   }
 
@@ -2920,8 +3024,20 @@ class PaperPrint {
       const [name, slot, field] = PAPER_PARAM_LAYOUT[i];
       d[PAPER_SLOT_ORDER.indexOf(slot) * 4 + field] = this.params[name] ?? 0;
     }
+    /* В уменьшенном превью огромного листа масштабируем эффективный DPI и шаг пикселя датчика,
+       чтобы волокна и размытие соответствовали реальному масштабу полного листа */
+    if (this.previewScale < 0.999) {
+      d[2] = Math.max(150, (this.params.simDpi || 600) * this.previewScale);
+      const sc = PAPER_SLOT_ORDER.indexOf('scan_c') * 4;
+      if (d[sc + 2] > 1) d[sc + 2] = Math.max(0, d[sc + 2] * this.previewScale);
+    }
     d[0] = resW;
     d[1] = resH;
+    const T = PAPER_SLOT_ORDER.indexOf('p_tile') * 4;
+    d[T] = this.tile.ox;
+    d[T + 1] = this.tile.oy;
+    d[T + 2] = this.tile.fw;
+    d[T + 3] = this.tile.fh;
     const R = PAPER_SLOT_ORDER.indexOf('p_rsv0') * 4;
     d[R + 2] = this.hasBack ? 1 : 0;
     return d;
@@ -2942,15 +3058,16 @@ class PaperPrint {
     gl.disable(gl.BLEND);
     gl.bindVertexArray(this.vao);
 
-    /* Режим 1-bit входа: NEAREST на u_src сохраняет острые точки скринтонов до печати */
-    const filt = this.params.oneBitMode >= 0.5 ? gl.NEAREST : gl.LINEAR;
+    /* Режим 1-bit входа: NEAREST на 1:1 (фрагмент/экспорт), LINEAR на уменьшенном превью */
+    const filt = (this.params.oneBitMode >= 0.5 && this.previewScale >= 0.999) ? gl.NEAREST : gl.LINEAR;
     gl.bindTexture(gl.TEXTURE_2D, this.srcTex);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filt);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filt);
 
-    /* 1. Карта бумаги (кэшируется, перерисовывается только при смене параметров поля) */
+    /* 1. Карта бумаги (кэшируется, перерисовывается только при смене параметров поля или тайла) */
     const fk = [
-      this.size.w, this.size.h, this.params.seed, this.params.simDpi,
+      this.size.w, this.size.h, this.tile.ox, this.tile.oy,
+      this.previewScale.toFixed(4), this.params.seed, this.params.simDpi,
       this.params.fiberScale, this.params.grainAniso, this.params.pulpFlecks,
       this.params.woodSplinters, this.params.pinholes, this.params.rollerSkips,
     ].join('|');
@@ -3024,6 +3141,165 @@ class PaperPrint {
   toBlob(type, quality) {
     this.render();
     return new Promise((resolve) => this.canvas.toBlob(resolve, type || 'image/png', quality));
+  }
+
+  /* Бесшовный полноразмерный тайловый экспорт PNG без ограничения 4096/5000 px:
+     рендерит листы 2400 DPI (6000×9000, 12000×17000, 20000×28000+ px) тайлами с перекрытием
+     и пакует в потоковый PNG через встроенный CompressionStream('deflate'). */
+  async exportFullPng(source, backSource, onProgress) {
+    const w0 = source.width || source.naturalWidth;
+    const h0 = source.height || source.naturalHeight;
+    const singleCap = Math.min(this.gpuMax, 4096);
+    if (Math.max(w0, h0) <= singleCap && w0 * h0 <= 16777216) {
+      this.setImage(source, Math.max(w0, h0));
+      if (backSource) this.setBackImage(backSource);
+      return this.toBlob('image/png');
+    }
+
+    const gl = this.gl;
+    const skewPad = Math.abs(this.params.skew || 0) > 0.001
+      ? Math.min(512, Math.ceil(Math.abs(this.params.skew) * 0.0175 * Math.max(w0, h0) * 0.55))
+      : 0;
+    const pad = 96 + skewPad;
+    const tileX = Math.min(2048, Math.max(512, this.gpuMax - pad * 2 - 64));
+    const tileY = Math.min(tileX, Math.max(512, Math.floor(20000000 / Math.max(1, w0))));
+
+    /* Для просвета оборота (showThrough) кладём уменьшенную копию оборота (или самого листа) в backTex */
+    if (backSource) {
+      this.setBackImage(backSource);
+    } else if ((this.params.showThrough || 0) > 0.001) {
+      this.setBackImage(source);
+    }
+
+    const cols = Math.ceil(w0 / tileX);
+    const rows = Math.ceil(h0 / tileY);
+    const total = cols * rows;
+    let done = 0;
+
+    const tileCv = document.createElement('canvas');
+    const useStream = typeof CompressionStream !== 'undefined';
+
+    if (!useStream) {
+      const out = document.createElement('canvas');
+      out.width = w0;
+      out.height = h0;
+      const og = out.getContext('2d');
+      for (let ty = 0; ty < h0; ty += tileY) {
+        const ch = Math.min(tileY, h0 - ty);
+        for (let tx = 0; tx < w0; tx += tileX) {
+          const cw = Math.min(tileX, w0 - tx);
+          const sx0 = Math.max(0, tx - pad);
+          const sy0 = Math.max(0, ty - pad);
+          const sx1 = Math.min(w0, tx + cw + pad);
+          const sy1 = Math.min(h0, ty + ch + pad);
+          this.setCrop(source, sx0, sy0, sx1 - sx0, sy1 - sy0, tileCv);
+          this.render();
+          og.drawImage(this.canvas, tx - sx0, ty - sy0, cw, ch, tx, ty, cw, ch);
+          done++;
+          if (onProgress) onProgress(done, total);
+          await new Promise((r) => setTimeout(r, 0));
+        }
+      }
+      return new Promise((resolve) => out.toBlob(resolve, 'image/png'));
+    }
+
+    const cs = new CompressionStream('deflate');
+    const writer = cs.writable.getWriter();
+    const reader = cs.readable.getReader();
+    const zchunks = [];
+    let zlen = 0;
+    const drain = (async () => {
+      for (;;) {
+        const res = await reader.read();
+        if (res.done) break;
+        zchunks.push(res.value);
+        zlen += res.value.length;
+      }
+    })();
+    const rowStride = 1 + w0 * 3;
+    let rgbaBuf = new Uint8Array(0);
+
+    for (let ty = 0; ty < h0; ty += tileY) {
+      const ch = Math.min(tileY, h0 - ty);
+      const strip = new Uint8Array(ch * rowStride);
+      for (let tx = 0; tx < w0; tx += tileX) {
+        const cw = Math.min(tileX, w0 - tx);
+        const sx0 = Math.max(0, tx - pad);
+        const sy0 = Math.max(0, ty - pad);
+        const sx1 = Math.min(w0, tx + cw + pad);
+        const sy1 = Math.min(h0, ty + ch + pad);
+        this.setCrop(source, sx0, sy0, sx1 - sx0, sy1 - sy0, tileCv);
+        this.render();
+
+        const need = cw * ch * 4;
+        if (rgbaBuf.length < need) rgbaBuf = new Uint8Array(need);
+        const view = rgbaBuf.subarray(0, need);
+        const cropLeft = tx - sx0;
+        const cropBottom = sy1 - (ty + ch);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.readPixels(cropLeft, cropBottom, cw, ch, gl.RGBA, gl.UNSIGNED_BYTE, view);
+
+        /* Переворачиваем строки из WebGL (снизу вверх) в PNG (сверху вниз) и пишем RGB */
+        for (let r = 0; r < ch; r++) {
+          let srcOff = (ch - 1 - r) * cw * 4;
+          let dstOff = r * rowStride + 1 + tx * 3;
+          for (let c = 0; c < cw; c++) {
+            strip[dstOff] = view[srcOff];
+            strip[dstOff + 1] = view[srcOff + 1];
+            strip[dstOff + 2] = view[srcOff + 2];
+            srcOff += 4;
+            dstOff += 3;
+          }
+        }
+        done++;
+        if (onProgress) onProgress(done, total);
+        await new Promise((r) => setTimeout(r, 0));
+      }
+      await writer.write(strip);
+    }
+    await writer.close();
+    await drain;
+    const zbytes = new Uint8Array(zlen);
+    let zpos = 0;
+    for (let i = 0; i < zchunks.length; i++) {
+      zbytes.set(zchunks[i], zpos);
+      zpos += zchunks[i].length;
+    }
+
+    /* Сборка стандартного PNG (IHDR + IDAT + IEND) с CRC32 */
+    const crcTab = new Uint32Array(256);
+    for (let i = 0; i < 256; i++) {
+      let c = i;
+      for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+      crcTab[i] = c >>> 0;
+    }
+    const pngChunk = (typeStr, payload) => {
+      const len = payload.length;
+      const buf = new Uint8Array(12 + len);
+      const dv = new DataView(buf.buffer);
+      dv.setUint32(0, len, false);
+      for (let i = 0; i < 4; i++) buf[4 + i] = typeStr.charCodeAt(i);
+      buf.set(payload, 8);
+      let crc = 0xffffffff;
+      for (let i = 4; i < 8 + len; i++) crc = crcTab[(crc ^ buf[i]) & 0xff] ^ (crc >>> 8);
+      dv.setUint32(8 + len, (crc ^ 0xffffffff) >>> 0, false);
+      return buf;
+    };
+
+    const sig = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+    const ihdr = new Uint8Array(13);
+    const iv = new DataView(ihdr.buffer);
+    iv.setUint32(0, w0, false);
+    iv.setUint32(4, h0, false);
+    ihdr[8] = 8; // 8 бит на канал
+    ihdr[9] = 2; // RGB
+    const parts = [sig, pngChunk('IHDR', ihdr)];
+    const chunkMax = 4 * 1024 * 1024;
+    for (let off = 0; off < zbytes.length; off += chunkMax) {
+      parts.push(pngChunk('IDAT', zbytes.subarray(off, Math.min(zbytes.length, off + chunkMax))));
+    }
+    parts.push(pngChunk('IEND', new Uint8Array(0)));
+    return new Blob(parts, { type: 'image/png' });
   }
 
   dispose() {
@@ -3481,7 +3757,11 @@ if (typeof window !== 'undefined') {
 
   const pDpiBtn = $('#p-dpi');
   const p1BitBtn = $('#p-1bit');
+  const pCropBtn = $('#p-crop');
   const DPI_STEPS = [300, 600, 1200, 2400];
+  let paperCropMode = false;
+  const cropCenter = { x: 0.5, y: 0.5 };
+  let cropRect = null;
   function syncPaperButtons() {
     if (pDpiBtn) {
       pDpiBtn.textContent = 'DPI: ' + Math.round(PP.simDpi);
@@ -3491,6 +3771,10 @@ if (typeof window !== 'undefined') {
       const on = PP.oneBitMode >= 0.5;
       p1BitBtn.textContent = '1-bit: ' + (on ? 'вкл' : 'выкл');
       p1BitBtn.classList.toggle('active', on);
+    }
+    if (pCropBtn) {
+      pCropBtn.textContent = '1:1 кроп: ' + (paperCropMode ? 'вкл' : 'выкл');
+      pCropBtn.classList.toggle('active', paperCropMode);
     }
   }
 
@@ -3703,7 +3987,19 @@ if (typeof window !== 'undefined') {
   function showImage() {
     const eng = activeEngine();
     empty.classList.remove('show');
-    imeta.textContent = eng.size.w + ' × ' + eng.size.h + ' px';
+    if (activeTab === 'paper' && currentSource) {
+      const w0 = currentSource.width || currentSource.naturalWidth;
+      const h0 = currentSource.height || currentSource.naturalHeight;
+      if (paperCropMode && cropRect && (w0 > cropRect.width || h0 > cropRect.height)) {
+        imeta.textContent = w0 + ' × ' + h0 + ' px · 1:1 кроп (' + cropRect.width + '×' + cropRect.height + ')';
+      } else if (eng.previewScale < 0.999) {
+        imeta.textContent = w0 + ' × ' + h0 + ' px (превью ' + Math.round(eng.previewScale * 100) + '%, PNG 1:1)';
+      } else {
+        imeta.textContent = w0 + ' × ' + h0 + ' px';
+      }
+    } else {
+      imeta.textContent = eng.size.w + ' × ' + eng.size.h + ' px';
+    }
     stage.style.setProperty('--cw', eng.size.w + 'px');
     stage.style.setProperty('--ch', eng.size.h + 'px');
     if (origView && currentSource) {
@@ -3711,10 +4007,31 @@ if (typeof window !== 'undefined') {
       origView.height = eng.size.h;
       const og = origView.getContext('2d');
       og.clearRect(0, 0, origView.width, origView.height);
-      og.drawImage(currentSource, 0, 0, origView.width, origView.height);
+      if (activeTab === 'paper' && paperCropMode && cropRect) {
+        og.imageSmoothingEnabled = false;
+        og.drawImage(currentSource, cropRect.x, cropRect.y, cropRect.width, cropRect.height, 0, 0, origView.width, origView.height);
+      } else {
+        og.imageSmoothingEnabled = true;
+        og.drawImage(currentSource, 0, 0, origView.width, origView.height);
+      }
     }
     if (pending) { cancelAnimationFrame(pending); pending = 0; }
     eng.render();
+  }
+
+  function applyPaperSource(source) {
+    const w0 = source.width || source.naturalWidth;
+    const h0 = source.height || source.naturalHeight;
+    if (paperCropMode && (w0 > 1600 || h0 > 1600)) {
+      const cw = Math.min(w0, 1600);
+      const ch = Math.min(h0, 1600);
+      const ox = Math.round(cropCenter.x * Math.max(0, w0 - cw));
+      const oy = Math.round(cropCenter.y * Math.max(0, h0 - ch));
+      cropRect = paperApp.setCrop(source, ox, oy, cw, ch);
+    } else {
+      cropRect = null;
+      paperApp.setImage(source, 2400);
+    }
   }
 
   function loadSource(source, isUser) {
@@ -3723,7 +4040,7 @@ if (typeof window !== 'undefined') {
       currentSource = source;
       if (typeof isUser === 'boolean') userLoaded = isUser;
       if (activeTab === 'paper') {
-        paperApp.setImage(source, 2400);
+        applyPaperSource(source);
       } else {
         app.setImage(composeVhsSource(source), 1920);
       }
@@ -3732,6 +4049,15 @@ if (typeof window !== 'undefined') {
       err.textContent = String(e.message || e);
     }
   }
+
+  pCropBtn?.addEventListener('click', () => {
+    paperCropMode = !paperCropMode;
+    syncPaperButtons();
+    if (currentSource && activeTab === 'paper') {
+      applyPaperSource(currentSource);
+      showImage();
+    }
+  });
 
   function refreshVhsSource() {
     if (!currentSource || activeTab !== 'vhs') return;
@@ -3787,20 +4113,39 @@ if (typeof window !== 'undefined') {
     });
   }
 
-  /* Панорамирование сцены мышью при зуме (когда шторка выключена) */
+  /* Панорамирование сцены мышью при зуме ИЛИ перемещение окна 1:1 кропа по большому листу */
   let panState = null;
+  let cropDrag = null;
   stage.addEventListener('pointerdown', (e) => {
-    if (!stage.classList.contains('zoomed') || cwrap.classList.contains('split-on')) return;
+    if (cwrap.classList.contains('split-on')) return;
+    if (activeTab === 'paper' && paperCropMode && cropRect && !stage.classList.contains('zoomed') && currentSource) {
+      cropDrag = { id: e.pointerId, x: e.clientX, y: e.clientY, cx: cropCenter.x, cy: cropCenter.y };
+      stage.classList.add('panning');
+      stage.setPointerCapture(e.pointerId);
+      return;
+    }
+    if (!stage.classList.contains('zoomed')) return;
     panState = { id: e.pointerId, x: e.clientX, y: e.clientY, sl: stage.scrollLeft, st: stage.scrollTop };
     stage.classList.add('panning');
     stage.setPointerCapture(e.pointerId);
   });
   stage.addEventListener('pointermove', (e) => {
+    if (cropDrag && currentSource) {
+      const w0 = currentSource.width || currentSource.naturalWidth;
+      const h0 = currentSource.height || currentSource.naturalHeight;
+      const rx = Math.max(1, w0 - (cropRect ? cropRect.width : 1600));
+      const ry = Math.max(1, h0 - (cropRect ? cropRect.height : 1600));
+      cropCenter.x = Math.max(0, Math.min(1, cropDrag.cx - (e.clientX - cropDrag.x) * 3 / rx));
+      cropCenter.y = Math.max(0, Math.min(1, cropDrag.cy - (e.clientY - cropDrag.y) * 3 / ry));
+      applyPaperSource(currentSource);
+      showImage();
+      return;
+    }
     if (!panState) return;
     stage.scrollLeft = panState.sl - (e.clientX - panState.x);
     stage.scrollTop = panState.st - (e.clientY - panState.y);
   });
-  const endPan = () => { panState = null; stage.classList.remove('panning'); };
+  const endPan = () => { panState = null; cropDrag = null; stage.classList.remove('panning'); };
   stage.addEventListener('pointerup', endPan);
   stage.addEventListener('pointercancel', endPan);
 
@@ -4013,12 +4358,33 @@ if (typeof window !== 'undefined') {
     app.render();
   });
 
-  /* Экспорт PNG в полном разрешении до 4096 px для активной вкладки */
+  /* Экспорт PNG: для «Бумага и печать» — 1:1 без ограничения (тайловый рендер для >4096 px) */
   async function renderFull() {
     const eng = activeEngine();
     if (!currentSource) return eng.toBlob('image/png');
     const w0 = currentSource.width || currentSource.naturalWidth;
     const h0 = currentSource.height || currentSource.naturalHeight;
+    if (activeTab === 'paper') {
+      if (!paperCropMode && eng.previewScale >= 0.999 && eng.size.w === w0 && eng.size.h === h0) {
+        return eng.toBlob('image/png');
+      }
+      const prevMeta = imeta.textContent;
+      const off = document.createElement('canvas');
+      off.width = 2;
+      off.height = 2;
+      exporter = new PaperPrint(off);
+      try {
+        Object.assign(exporter.params, PP);
+        return await exporter.exportFullPng(currentSource, backSource, (done, total) => {
+          imeta.textContent = 'Экспорт ' + w0 + '×' + h0 + ': тайл ' + done + ' / ' + total + '…';
+        });
+      } finally {
+        imeta.textContent = prevMeta;
+        exporter.dispose();
+        exporter = null;
+      }
+    }
+
     const cap = Math.min(4096, Math.max(w0, h0));
     const same = eng.size.w >= Math.min(w0, cap) * 0.999;
     if (same) return eng.toBlob('image/png');
@@ -4026,16 +4392,10 @@ if (typeof window !== 'undefined') {
     const off = document.createElement('canvas');
     off.width = 2;
     off.height = 2;
-    exporter = activeTab === 'paper' ? new PaperPrint(off) : new VhsCrt(off);
+    exporter = new VhsCrt(off);
     try {
-      if (activeTab === 'paper') {
-        exporter.setImage(currentSource, 4096);
-        if (backSource) exporter.setBackImage(backSource);
-        Object.assign(exporter.params, PP);
-      } else {
-        exporter.setImage(composeVhsSource(currentSource), 4096);
-        Object.assign(exporter.params, P);
-      }
+      exporter.setImage(composeVhsSource(currentSource), 4096);
+      Object.assign(exporter.params, P);
       return await exporter.toBlob('image/png');
     } finally {
       exporter.dispose();
@@ -4239,16 +4599,19 @@ if (typeof window !== 'undefined') {
         if (batchCancelled) break;
         imeta.textContent = 'Пакет: ' + (i + 1) + ' / ' + files.length + '…';
         const img = await decodeFile(files[i]);
+        let blob;
         if (tabSnap === 'paper') {
-          batchEx.setImage(img, 4096);
-          if (backSource) batchEx.setBackImage(backSource);
           Object.assign(batchEx.params, PP);
+          if (randSeed) batchEx.params.seed = ((baseSeed + i * 7919) % 99991) + 1;
+          blob = await batchEx.exportFullPng(img, backSource, (d, t) => {
+            imeta.textContent = 'Пакет ' + (i + 1) + '/' + files.length + ' · тайл ' + d + '/' + t + '…';
+          });
         } else {
           batchEx.setImage(composeVhsSource(img), 4096);
           Object.assign(batchEx.params, P);
+          if (randSeed) batchEx.params.seed = ((baseSeed + i * 7919) % 99991) + 1;
+          blob = await batchEx.toBlob('image/png');
         }
-        if (randSeed) batchEx.params.seed = ((baseSeed + i * 7919) % 99991) + 1;
-        const blob = await batchEx.toBlob('image/png');
         const data = new Uint8Array(await blob.arrayBuffer());
         const base = files[i].name.replace(/\.[^.]+$/, '') || ('art-' + (i + 1));
         let outName = base + suffix + '.png';

@@ -14,6 +14,7 @@ layout(std140) uniform PaperParams {
   vec4 scan_a;   // x=gutter_shadow  y=gutter_curl  z=skew  w=lamp_vignette
   vec4 scan_b;   // x=cis_fringe  y=scanner_dust  z=scan_noise  w=contrast
   vec4 scan_c;   // x=motion_blur  y=cis_bands  z=sensor_pixel  w=unused
+  vec4 p_tile;   // x=tile_ox  y=tile_oy  z=full_w  w=full_h
   vec4 p_rsv0;   // x=step.x  y=step.y  z=has_back_tex  w=unused
 };
 
@@ -98,26 +99,31 @@ void main() {
   float dpi_k = clamp(p_time.z / 600.0, 0.4, 5.0);
   float fscale = max(0.3, paper_a.w) * dpi_k;
 
+  /* Глобальные координаты листа (для бесшовного тайлового рендера 2400 DPI 10000+ px) */
+  vec2 tile_off = p_tile.xy;
+  vec2 full_res = max(p_tile.zw, res);
+  vec2 full_texel = 1.0 / full_res;
+  vec2 gp = (tile_off + uv * res) / full_res;
+
   /* Геометрия скана: лёгкий перекос листа (skew) и изгиб страницы у корешка переплёта */
-  vec2 p = uv;
   float skew_deg = clamp(scan_a.z, -2.5, 2.5);
   if (abs(skew_deg) > 0.001) {
     float ang = skew_deg * 0.01745329;
     float ca = cos(ang);
     float sa = sin(ang);
-    vec2 q = (p - 0.5) * vec2(res.x / res.y, 1.0);
+    vec2 q = (gp - 0.5) * vec2(full_res.x / full_res.y, 1.0);
     vec2 rq = vec2(q.x * ca - q.y * sa, q.x * sa + q.y * ca);
-    p = rq * vec2(res.y / res.x, 1.0) + 0.5;
+    gp = rq * vec2(full_res.y / full_res.x, 1.0) + 0.5;
   }
 
   float g_side = p_ctrl.z;
-  float g_dist = (g_side > 0.2) ? (1.0 - p.x) : ((g_side < -0.2) ? p.x : min(p.x, 1.0 - p.x));
+  float g_dist = (g_side > 0.2) ? (1.0 - gp.x) : ((g_side < -0.2) ? gp.x : min(gp.x, 1.0 - gp.x));
   float g_zone = smoothstep(0.24, 0.0, g_dist);
   float g_curl = clamp(scan_a.y, 0.0, 1.0);
   if (g_curl > 0.001) {
-    float sign_x = (g_side > 0.2) ? -1.0 : ((g_side < -0.2) ? 1.0 : ((p.x < 0.5) ? 1.0 : -1.0));
-    p.x += sign_x * g_zone * g_zone * g_curl * 0.045;
-    p.y += (p.y - 0.5) * g_zone * g_zone * g_curl * 0.035;
+    float sign_x = (g_side > 0.2) ? -1.0 : ((g_side < -0.2) ? 1.0 : ((gp.x < 0.5) ? 1.0 : -1.0));
+    gp.x += sign_x * g_zone * g_zone * g_curl * 0.045;
+    gp.y += (gp.y - 0.5) * g_zone * g_zone * g_curl * 0.035;
   }
 
   /* Баги CIS-сканирования: горизонтальные швы сбоя шагового двигателя (сдвиг/сжатие строки + ступенька экспозиции) */
@@ -129,16 +135,16 @@ void main() {
       uint bh = seed * 2654435761u ^ uint(bi + 1) * 374761393u;
       if (rnd(bh, 131u) < 0.25 + 0.75 * cis_bands) {
         float sy = 0.08 + 0.84 * rnd(bh, 137u);
-        float dy = p.y - sy;
-        float bh_uv = band_px * texel.y * (0.7 + 0.9 * rnd(bh, 139u));
+        float dy = gp.y - sy;
+        float bh_uv = band_px * full_texel.y * (0.7 + 0.9 * rnd(bh, 139u));
         float ady = abs(dy);
         if (ady < bh_uv * 2.2) {
           /* Резкий микро-скачок/поджатие строки по Y и боковой сдвиг каретки по X */
           float w_seam = exp(-0.5 * (ady / bh_uv) * (ady / bh_uv));
           float shear_dir = (rnd(bh, 149u) > 0.5) ? 1.0 : -1.0;
           float shear_px = (0.7 + 2.1 * cis_bands) * min(2.2, max(0.9, dpi_k * 0.55));
-          p.y -= sign(dy) * w_seam * bh_uv * (0.55 * cis_bands);
-          p.x += shear_dir * w_seam * shear_px * texel.x;
+          gp.y -= sign(dy) * w_seam * bh_uv * (0.55 * cis_bands);
+          gp.x += shear_dir * w_seam * shear_px * full_texel.x;
         }
         /* Лёгкий перепад экспозиции полосы по границе сбоя (как на реальном CIS-скане) */
         float step_w = smoothstep(-bh_uv * 1.2, bh_uv * 1.2, dy) * (1.0 - smoothstep(bh_uv * 1.2, 0.06 + bh_uv * 6.0, dy));
@@ -151,13 +157,16 @@ void main() {
   /* Пикселизация датчика сканера (sensorPixel): квантование на дискретную сетку фотодиодов */
   float sensor_px = clamp(scan_c.z, 0.0, 16.0);
   bool pix_on = sensor_px > 1.01;
-  vec2 cell_id = floor(p * res);
+  vec2 gfrag = gp * full_res;
+  vec2 cell_id = floor(gfrag);
   if (pix_on) {
-    cell_id = floor(p * res / sensor_px);
-    p = (cell_id + 0.5) * sensor_px * texel;
+    cell_id = floor(gfrag / sensor_px);
+    gfrag = (cell_id + 0.5) * sensor_px;
+    gp = gfrag / full_res;
   }
 
-  vec2 pc = clamp(p, texel * 0.5, 1.0 - texel * 0.5);
+  vec2 p_loc = (gfrag - tile_off) / res;
+  vec2 pc = clamp(p_loc, texel * 0.5, 1.0 - texel * 0.5);
   vec4 pmap = texture(u_paper, pc);
   if (pix_on) {
     /* Интегрирование площади апертуры одного фотодиода сканера (2×2 суб-выборка) */
@@ -234,8 +243,8 @@ void main() {
   /* Локальное пятнистое размытие «как в движении» / потеря фокуса CIS при неплотном прижиме листа */
   float mot_blur = clamp(scan_c.x, 0.0, 1.0);
   if (mot_blur > 0.001) {
-    float m_patch = vnoise2(pc * 5.2, seed ^ 0x9e3779b9u, 163u) * 0.62
-                  + vnoise2(pc * 13.5, seed ^ 0x85ebca6bu, 167u) * 0.38;
+    float m_patch = vnoise2(gp * 5.2, seed ^ 0x9e3779b9u, 163u) * 0.62
+                  + vnoise2(gp * 13.5, seed ^ 0x85ebca6bu, 167u) * 0.38;
     float blur_zone = smoothstep(0.44, 0.82, m_patch) * mot_blur;
     if (blur_zone > 0.005) {
       /* Анизотропный смаз вдоль движения каретки (Y) с лёгким диагональным дрейфом */
@@ -278,13 +287,13 @@ void main() {
   float p_yellow = clamp(paper_c.x, 0.0, 1.0);
   if (p_yellow > 0.001) {
     /* Органическое пожелтение лигнина по всему листу с лёгкой пятнистостью старения */
-    float y_mottle = 0.84 + 0.32 * vnoise2(pc * 4.5, seed ^ 0x517cc1b7u, 173u);
+    float y_mottle = 0.84 + 0.32 * vnoise2(gp * 4.5, seed ^ 0x517cc1b7u, 173u);
     vec3 y_tint = mix(vec3(1.0), vec3(0.985, 0.885, 0.645), clamp(p_yellow * y_mottle, 0.0, 1.0));
     p_col *= y_tint;
   }
   float edge_y = clamp(paper_b.z, 0.0, 1.0);
   if (edge_y > 0.001) {
-    vec2 ec = abs(p - 0.5) * 2.0;
+    vec2 ec = abs(gp - 0.5) * 2.0;
     float em = smoothstep(0.35, 1.0, max(ec.x, ec.y));
     vec3 aged = p_col * vec3(0.96, 0.87, 0.68);
     p_col = mix(p_col, aged, em * edge_y * 0.78);
@@ -336,8 +345,8 @@ void main() {
       uint vh = seed * 1597334677u ^ uint(vi + 1) * 668265263u;
       if (rnd(vh, 179u) < 0.25 + 0.75 * cis_bands) {
         float vx = 0.05 + 0.90 * rnd(vh, 181u);
-        float vw = (0.9 + 1.8 * rnd(vh, 191u)) * max(1.0, max(dpi_k * 0.5, sensor_px * 0.6)) * texel.x;
-        float dvx = abs(pc.x - vx);
+        float vw = (0.9 + 1.8 * rnd(vh, 191u)) * max(1.0, max(dpi_k * 0.5, sensor_px * 0.6)) * full_texel.x;
+        float dvx = abs(gp.x - vx);
         if (dvx < vw * 2.5) {
           float vm = exp(-0.5 * (dvx / vw) * (dvx / vw)) * cis_bands;
           vec3 tint = vec3(
@@ -358,7 +367,7 @@ void main() {
   }
   float lvig = clamp(scan_a.w, 0.0, 1.0);
   if (lvig > 0.001) {
-    vec2 cc = p * 2.0 - 1.0;
+    vec2 cc = gp * 2.0 - 1.0;
     lin *= 1.0 - lvig * 0.28 * smoothstep(0.25, 1.35, length(cc));
   }
 
@@ -366,13 +375,13 @@ void main() {
 
   /* Пылинки на стекле и редкая тонкая вертикальная полоса калибровки CIS-датчика */
   float dust = clamp(scan_b.y, 0.0, 1.0);
-  vec2 frag = pix_on ? (pc * res) : (uv * res);
+  vec2 frag = pix_on ? gfrag : (tile_off + uv * res);
   if (dust > 0.001) {
     /* Вертикальная полоса пылинки на линейке сканера */
     uint st_s = seed ^ 0x45d9f3bu;
     float sx = 0.08 + 0.84 * rnd(st_s, 13u);
-    float sw = 1.1 * max(1.0, max(dpi_k * 0.5, sensor_px * 0.6)) * texel.x;
-    float d_st = abs(pc.x - sx);
+    float sw = 1.1 * max(1.0, max(dpi_k * 0.5, sensor_px * 0.6)) * full_texel.x;
+    float d_st = abs(gp.x - sx);
     if (d_st < sw * 2.5) {
       float sm = exp(-0.5 * (d_st / sw) * (d_st / sw)) * dust * 0.24;
       col = mix(col, vec3(0.88, 0.90, 0.92), sm);
@@ -404,7 +413,7 @@ void main() {
 
   /* Контраст скана и фон под перекошенным краем листа */
   col = (col - 0.5) * clamp(scan_b.w, 0.5, 2.0) + 0.5;
-  vec2 in_b = min(p, 1.0 - p);
+  vec2 in_b = min(gp, 1.0 - gp);
   float sheet_mask = smoothstep(-0.001, 0.001, min(in_b.x, in_b.y));
   col = mix(vec3(0.14, 0.14, 0.15), col, sheet_mask);
 
