@@ -53,7 +53,10 @@
     overflow: auto;
     position: relative;
   }
-  .canvas-wrap { position: relative; max-width: 100%; max-height: 100%; }
+  .stage.zoomed { align-items: flex-start; justify-content: flex-start; }
+  .canvas-wrap { position: relative; max-width: 100%; max-height: 100%; --split: 50%; user-select: none; }
+  .stage.zoomed .canvas-wrap { max-width: none; max-height: none; }
+  .canvas-wrap.split-on { cursor: ew-resize; }
   canvas {
     display: block;
     max-width: 100%;
@@ -61,6 +64,36 @@
     background: #000;
     box-shadow: 0 0 0 1px #000, 0 18px 60px rgba(0,0,0,.7), 0 0 80px rgba(255,138,61,.06);
   }
+  .stage.zoom-100 canvas { max-width: none; max-height: none; width: var(--cw, auto); height: var(--ch, auto); }
+  .stage.zoom-200 canvas { max-width: none; max-height: none; width: calc(var(--cw, 640px) * 2); height: calc(var(--ch, 360px) * 2); image-rendering: pixelated; }
+  .orig-overlay {
+    display: none; position: absolute; inset: 0; width: 100%; height: 100%;
+    pointer-events: none; box-shadow: none; background: transparent;
+    clip-path: inset(0 calc(100% - var(--split)) 0 0);
+  }
+  .canvas-wrap.split-on .orig-overlay { display: block; }
+  .split-line {
+    display: none; position: absolute; top: 0; bottom: 0; left: var(--split);
+    width: 2px; background: var(--accent); pointer-events: none;
+    box-shadow: 0 0 8px rgba(0,0,0,.85);
+  }
+  .canvas-wrap.split-on .split-line { display: block; }
+  .split-line span {
+    position: absolute; top: 10px; font: 10px/1 var(--mono);
+    background: rgba(14,15,18,.82); color: var(--text);
+    border: 1px solid var(--line); border-radius: 4px; padding: 3px 5px; white-space: nowrap;
+  }
+  .split-line span:first-child { right: 8px; }
+  .split-line span:last-child { left: 8px; color: var(--accent-2); }
+  .osd-grid { display: grid; gap: 6px; font-size: 12px; }
+  .osd-grid label { display: flex; align-items: center; gap: 6px; color: var(--text); cursor: pointer; }
+  .osd-grid input[type=text], .osd-grid select {
+    width: 100%; font: 12px var(--mono); color: var(--text);
+    background: var(--panel-2); border: 1px solid var(--line); border-radius: 5px; padding: 5px 7px;
+  }
+  .preset-tools { display: flex; gap: 6px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
+  .preset-tools button { font-size: 11.5px; padding: 4px 8px; }
+  .preset-msg { font: 11px var(--mono); color: var(--accent-2); }
   .empty {
     position: absolute; inset: 0; display: none; flex-direction: column;
     align-items: center; justify-content: center; gap: 10px; color: var(--muted);
@@ -126,9 +159,12 @@
     <button type="button" id="seed">Новый зонд шума</button>
     <button type="button" id="reset">Сброс</button>
     <button type="button" id="anim">Анимация: выкл</button>
+    <button type="button" id="step" title="Шаг вперёд на 1 кадр (1/24 с)">Кадр +1</button>
     <button type="button" id="cs">Цвет: BT.601</button>
     <button type="button" id="std">Стандарт: NTSC (240 линий)</button>
     <button type="button" id="compare" title="Клик или удержание Пробел">Сравнить: до</button>
+    <button type="button" id="split" title="Интерактивная шторка До / После на холсте">Шторка</button>
+    <button type="button" id="zoom" title="Переключить масштаб: Вписать / 100% / 200%">Масштаб: вписать</button>
   </div>
 </header>
 <main>
@@ -139,14 +175,22 @@
         <button type="button" id="pick" class="primary">Загрузить арт</button>
         <button type="button" id="demo">Демо-сцена</button>
         <button type="button" id="export">PNG</button>
+        <button type="button" id="export-webm" title="Записать 2.5 сек анимации в WebM">WebM</button>
+        <button type="button" id="batch" title="Обработать несколько файлов и скачать ZIP">Пакет (ZIP)</button>
       </div>
       <div class="meta" id="imeta">изображение не загружено</div>
       <input class="file" type="file" id="file" accept="image/*">
+      <input class="file" type="file" id="batch-files" accept="image/*" multiple>
     </section>
 
     <section>
       <h2>Пресеты</h2>
       <div class="row" id="presets"></div>
+      <div class="preset-tools">
+        <button type="button" id="preset-copy">Копировать JSON</button>
+        <button type="button" id="preset-load">Вставить JSON</button>
+        <span class="preset-msg" id="preset-msg"></span>
+      </div>
     </section>
 
     <section>
@@ -158,6 +202,21 @@
       <h2>VHS-тракт</h2>
       <details open><summary>Цвет и хрома</summary><div id="s-color"></div></details>
       <details><summary>Строки и лента</summary><div id="s-tape"></div></details>
+      <details>
+        <summary>OSD / таймкод VHS</summary>
+        <div class="osd-grid">
+          <label><input type="checkbox" id="osd-on"> Показать OSD поверх кадра</label>
+          <select id="osd-mode" aria-label="Режим VHS OSD">
+            <option value="PLAY ▸">PLAY ▸</option>
+            <option value="PAUSE ❚❚">PAUSE ❚❚</option>
+            <option value="REC ●">REC ●</option>
+            <option value="STOP ■">STOP ■</option>
+            <option value="">(без метки)</option>
+          </select>
+          <input type="text" id="osd-right" value="SP  0:14:27" aria-label="Счётчик VHS">
+          <input type="text" id="osd-date" value="AUG. 14 1996" aria-label="Дата VHS">
+        </div>
+      </details>
     </section>
 
     <section>
@@ -170,8 +229,10 @@
   </aside>
 
   <div class="stage" id="stage">
-    <div class="canvas-wrap">
+    <div class="canvas-wrap" id="cwrap">
       <canvas id="view" width="640" height="360"></canvas>
+      <canvas id="orig-view" class="orig-overlay" width="640" height="360" aria-hidden="true"></canvas>
+      <div class="split-line" id="split-line" aria-hidden="true"><span>ДО</span><span>ПОСЛЕ</span></div>
     </div>
     <div class="empty show" id="empty">
       <div class="drop" id="drop">Перетащите PNG / JPG / WEBP / GIF сюда<br><small>или нажмите «Загрузить арт» · Ctrl+V из буфера</small></div>
@@ -688,6 +749,16 @@ float film_grain(vec2 frag, float gs, uint s) {
   return mix(mix(a, b, f.x), mix(c, d, f.x), f.y) - 0.5;
 }
 
+float rf_noise1d(float x, uint row_s, uint salt) {
+  float i = floor(x);
+  float f = fract(x);
+  f = f * f * (3.0 - 2.0 * f);
+  uint ix = uint(max(i, 0.0));
+  float a = rnd(ix * 2654435761u ^ row_s, salt);
+  float b = rnd((ix + 1u) * 2654435761u ^ row_s, salt);
+  return mix(a, b, f);
+}
+
 vec2 barrel(vec2 uv, float curve) {
   vec2 cc = uv * 2.0 - 1.0;
   float r2 = dot(cc, cc);
@@ -773,15 +844,23 @@ void main() {
   float wobble = sin(p.y * 210.0 + t * 11.0) * 0.5 + sin(p.y * 61.0 - t * 5.0) * 0.5;
   p.x += tband * vhs_c.x * (0.012 * wobble + 0.006 * (rnd(rseed, 13u) - 0.5));
 
-  /* Срыв строчной синхронизации в зонах обрыва сигнала (signalLoss) */
+  /* Срыв строчной синхронизации в зонах обрыва сигнала (signalLoss):
+     рваные построчные полосы без искусственной геометрии */
   float sloss = clamp(rsv2.w, 0.0, 1.0);
   float sband = 0.0;
   if (sloss > 0.001) {
-    float sb1 = 1.0 - smoothstep(0.0, 0.08 + 0.24 * sloss, abs(p.y - fract(0.27 + t * 0.31 + float(seed & 31u) * 0.03)));
-    float sb2 = 1.0 - smoothstep(0.0, 0.05 + 0.18 * sloss, abs(p.y - fract(0.74 - t * 0.23 + float((seed >> 4u) & 31u) * 0.03)));
-    float row_tear = step(1.0 - sloss * 0.55, rnd(rseed, 113u));
-    sband = clamp(max(sb1, sb2) * 0.85 + row_tear * 0.45 + sloss * sloss * 0.65, 0.0, 1.0) * sloss;
-    p.x += (rnd(rseed, 115u) - 0.5) * 0.065 * sband * sloss;
+    float row_jit = (rnd(rseed, 113u) - 0.5) * 0.09;
+    float p1 = fract(0.24 + t * 0.27 + float(seed & 31u) * 0.031);
+    float p2 = fract(0.71 - t * 0.19 + float((seed >> 4u) & 31u) * 0.037);
+    float d1 = min(abs(p.y - p1), 1.0 - abs(p.y - p1));
+    float d2 = min(abs(p.y - p2), 1.0 - abs(p.y - p2));
+    float sb1 = 1.0 - smoothstep(0.01, 0.07 + 0.22 * sloss, max(d1 + row_jit, 0.0));
+    float sb2 = 1.0 - smoothstep(0.01, 0.05 + 0.16 * sloss, max(d2 - row_jit * 0.8, 0.0));
+    float burst = smoothstep(1.0 - sloss * 0.42, 1.0, rnd(rseed, 114u));
+    sband = clamp(max(sb1, sb2 * 0.85) * 0.88 + burst * 0.65 + sloss * sloss * 0.48, 0.0, 1.0) * sloss;
+    /* Срыв синхронизации гнёт и рвёт строки горизонтально */
+    float sync_wave = sin(p.y * 47.0 + t * 17.0) * 0.5 + (rnd(rseed, 115u) - 0.5);
+    p.x += sync_wave * 0.055 * sband * (0.4 + 0.6 * sloss);
   }
 
   /* Влияние яркости фигур на горизонтальную синхронизацию (sync pull) и загиб верха VHS (flagging) */
@@ -860,30 +939,34 @@ void main() {
     col = mix(col, vec3(tsnow), tband * vhs_c.x * 0.20 * step(0.45, tsnow));
   }
 
-  /* Шум обрыва сигнала (антенный ТВ-снег, чёрно-белые горизонтальные искры и color-killer) */
+  /* Аналоговый шум обрыва сигнала (1D ЧМ-помехи вдоль строк, штрихи разной длины и color-killer) */
   if (sloss > 0.001) {
     float sl_lum = luma_k(col, bt709);
-    /* Сброс цвета (color-killer) в зонах потери несущей */
-    col = mix(col, vec3(sl_lum), clamp(sband * 0.95 + sloss * 0.35, 0.0, 0.92));
-    /* Горизонтально вытянутые РФ-крупинки (1–3 px) + редкие цветные всплески декодера */
-    float hx = floor(frag.x / max(1.0, sc_f * 1.4));
+    col = mix(col, vec3(sl_lum), clamp(sband * 0.95 + sloss * 0.32, 0.0, 0.94));
     float hy = floor(frag.y / max(1.0, sc_f));
-    uint spid = uint(hx) * 374761393u ^ uint(hy) * 668265263u ^ seed * 1597334677u ^ (tf29 * 2246822519u);
-    uint spid_wide = uint(floor(hx * 0.22)) * 2654435761u ^ uint(hy) * 9277u ^ seed ^ (tf29 * 747796405u);
-    float rf1 = rnd(spid, 117u);
-    float rf2 = rnd(spid_wide, 119u);
-    /* Контрастный чёрно-белый снег с острыми белыми и чёрными искрами */
-    float snow_v = smoothstep(0.18, 0.82, rf1 * 0.72 + rf2 * 0.28);
-    float spark_w = step(1.0 - 0.16 * sloss - 0.22 * sband, rf1) * step(0.35, rf2);
-    float spark_b = step(1.0 - 0.14 * sloss - 0.18 * sband, 1.0 - rf1) * step(0.40, 1.0 - rf2);
-    vec3 snow_col = vec3(snow_v);
-    if (rnd(spid_wide, 121u) > 0.86) {
-      snow_col += (vec3(rnd(spid, 123u), 0.5, rnd(spid, 125u)) - 0.5) * 0.45 * (1.0 - sloss * 0.5);
+    uint srow = uint(max(hy, 0.0)) * 668265263u ^ seed * 1597334677u ^ (tf29 * 2246822519u);
+    float xoff = rnd(srow, 116u) * 251.0;
+    float sx = frag.x / max(1.0, sc_f);
+    /* Три полосы аналогового 1D-шума вдоль строки: мелкий РФ-снег, средние и длинные штрихи */
+    float n_fine = rf_noise1d((sx + xoff) * 0.42, srow, 117u);
+    float n_med = rf_noise1d((sx + xoff * 0.7) * 0.11, srow, 119u);
+    float n_long = rf_noise1d((sx + xoff * 0.3) * 0.032, srow, 121u);
+    float rf_base = n_fine * 0.52 + n_med * 0.33 + n_long * 0.15;
+    /* Характерные горизонтальные ЧМ-всплески (белые и чёрные хвосты демодулятора) */
+    float streak_w = smoothstep(0.76 - 0.14 * sband, 0.92 - 0.08 * sband, n_med * 0.65 + n_fine * 0.35) * smoothstep(0.38, 0.75, n_long);
+    float streak_b = smoothstep(0.76 - 0.14 * sband, 0.92 - 0.08 * sband, (1.0 - n_med) * 0.65 + (1.0 - n_fine) * 0.35) * smoothstep(0.35, 0.75, 1.0 - n_long);
+    float static_luma = clamp((rf_base - 0.5) * 1.45 + 0.46 + (rnd(srow, 122u) - 0.5) * 0.22, 0.02, 0.96);
+    vec3 snow_col = vec3(static_luma);
+    /* Редкие горизонтальные всплески цветности при срыве поднесущей */
+    float cburst = smoothstep(0.82, 0.96, n_long) * (1.0 - sloss * 0.45);
+    if (cburst > 0.01) {
+      snow_col += (vec3(n_med, 0.5, 1.0 - n_fine) - 0.5) * 0.55 * cburst;
     }
-    float snow_mix = clamp(sband * 0.88 + sloss * sloss * 0.52, 0.0, 0.96);
-    col = mix(col, snow_col, snow_mix);
-    col = mix(col, vec3(0.95), spark_w * 0.88);
-    col = mix(col, vec3(0.02), spark_b * 0.85);
+    /* Модуляция плотности шума по горизонтали, чтобы сигнал рвался неравномерными кусками */
+    float patch_m = clamp(sband * (0.55 + 0.65 * n_long) + sloss * sloss * 0.42, 0.0, 0.94);
+    col = mix(col, snow_col, patch_m);
+    col = mix(col, vec3(0.94, 0.94, 0.92), streak_w * clamp(0.45 * sloss + 0.65 * sband, 0.0, 0.90));
+    col = mix(col, vec3(0.03), streak_b * clamp(0.40 * sloss + 0.60 * sband, 0.0, 0.85));
   }
 
   /* Шум головки внизу кадра (head switching) */
@@ -897,16 +980,24 @@ void main() {
   float field_ph = mod(floor(max(t, 0.0) * 59.94 + 0.001), 2.0);
   col *= 1.0 - vhs_d.x * 0.30 * step(0.5, fract((frag.y + field_ph) * 0.5));
 
-  /* Плёночное зерно (24 кадр/с) */
+  /* Органическое двухоктавное плёночное зерно (24 кадр/с, без привязки к регулярной сетке) */
   float fgr = rsv1.z;
   if (fgr > 0.001) {
-    float gs = max(1.0, res.y / 720.0) * 1.4;
+    float gs = max(1.0, res.y / 720.0) * 1.15;
     uint fs = seed ^ (tf24 * 2246822519u);
-    float gl = film_grain(frag, gs, fs) * 2.2;
-    float gb = film_grain(frag + 31.0, gs, fs ^ 0x9e3779b9u) * 2.2;
+    vec2 j_off = vec2(rnd(fs, 43u), rnd(fs, 47u)) * 197.0;
+    vec2 fp = frag + j_off;
+    /* Повёрнутые координаты второй октавы убирают «запечённую» решётку */
+    vec2 fp_rot = vec2(fp.x * 0.8 - fp.y * 0.6, fp.x * 0.6 + fp.y * 0.8) + vec2(53.0, 91.0);
+    float g_fine = film_grain(fp, gs, fs) * 2.1;
+    float g_clump = film_grain(fp_rot, gs * 2.3, fs ^ 0x517cc1b7u) * 2.1;
+    float g_r = film_grain(fp + vec2(17.0, 7.0), gs * 1.35, fs ^ 0x27d4eb2du) * 1.8;
+    float g_b = film_grain(fp + vec2(31.0, 23.0), gs * 1.55, fs ^ 0x9e3779b9u) * 2.0;
+    float g_luma = g_fine * 0.58 + g_clump * 0.42;
     float yc = luma_k(col, bt709);
-    float lw = 0.35 + 0.65 * clamp(4.0 * yc * (1.0 - yc), 0.0, 1.0);
-    col += fgr * 0.11 * lw * (gl * vec3(1.0, 0.97, 0.92) + gb * vec3(0.0, 0.0, 0.18));
+    float lw = 0.30 + 0.70 * clamp(4.0 * yc * (1.0 - yc), 0.0, 1.0);
+    vec3 grain_rgb = vec3(g_luma + g_r * 0.16, g_luma * 0.97, g_luma * 0.92 + g_b * 0.24);
+    col += fgr * 0.115 * lw * grain_rgb;
   }
 
   /* Дефекты 16мм киноплёнки: вертикальные чёрные/светлые царапины, пылинки, мерцание и вспышки */
@@ -1072,11 +1163,29 @@ void main() {
     lin = lin / (1.0 + max(lin - 0.65, vec3(0.0)) * crt_c.w * 0.65);
   }
 
-  /* Скруглённая рамка (при наличии кривизны) и чёрное поле за пределами бочки */
+  /* Скруглённая рамка, внутренний стеклянный отблеск и паразитное свечение на ободке ЭЛТ */
+  float curve_on = clamp(crt_a.x * 5.0, 0.0, 1.0);
   float bezel = smoothstep(0.0, 0.015, -rounded_box(uv - 0.5, 0.03));
-  lin *= mix(1.0, bezel, clamp(crt_a.x * 5.0, 0.0, 1.0));
   vec2 dd = min(p, 1.0 - p);
-  lin *= smoothstep(-0.0015, 0.0015, min(dd.x, dd.y));
+  float edge_d = min(dd.x, dd.y);
+  float inside = smoothstep(-0.0015, 0.0015, edge_d);
+  float frame_mask = mix(1.0, bezel, curve_on) * inside;
+
+  vec3 rim_glow = vec3(0.0);
+  if (curve_on > 0.01) {
+    /* Ближний свет экрана отражается в толстом изогнутом стекле и на тёмной пластиковой рамке */
+    vec2 pe = clamp(p, texel * 2.0, 1.0 - texel * 2.0);
+    vec3 edge_col = max(texture(u_bloom, pe).rgb * 0.75, to_linear(texture(u_src, pe).rgb) * 0.42);
+    float inner_rim = exp(-max(edge_d, 0.0) * 42.0) * inside;
+    float outer_rim = exp(-max(-edge_d, 0.0) * 48.0) * (1.0 - inside) * bezel;
+    float bezel_lip = (1.0 - bezel) * smoothstep(-0.045, 0.0, -rounded_box(uv - 0.5, 0.03));
+    float glass_fresnel = smoothstep(0.70, 1.25, length(cc)) * 0.016 * inside;
+    float rim_str = (0.35 + 0.65 * clamp(crt_a.x, 0.0, 1.0)) * (0.55 + 0.45 * clamp(crt_c.z + crt_b.y, 0.0, 1.0));
+    rim_glow = edge_col * (inner_rim * 0.16 + outer_rim * 0.24 + bezel_lip * 0.12) * rim_str +
+               vec3(0.85, 0.92, 1.0) * glass_fresnel * curve_on;
+  }
+
+  lin = lin * frame_mask + rim_glow;
 
   vec3 out_rgb = to_srgb(lin);
   vec3 orig = texture(u_orig, uv).rgb;
@@ -1915,7 +2024,7 @@ if (typeof window !== 'undefined') {
   cmpBtn.addEventListener('click', () => setCompare(!comparing));
   document.addEventListener('keydown', (e) => {
     const el = document.activeElement;
-    const busy = el && (el.tagName === 'BUTTON' || el.tagName === 'TEXTAREA' || el.tagName === 'SUMMARY' || (el.tagName === 'INPUT' && el.type !== 'range'));
+    const busy = el && (el.tagName === 'BUTTON' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.tagName === 'SUMMARY' || (el.tagName === 'INPUT' && el.type !== 'range'));
     if (e.code === 'Space' && !e.repeat && !busy) {
       e.preventDefault();
       setCompare(true);
@@ -1950,27 +2059,197 @@ if (typeof window !== 'undefined') {
     });
   }
 
+  const drop = $('#drop');
+  const stage = $('#stage');
+  const cwrap = $('#cwrap');
+  const origView = $('#orig-view');
+  const osdOn = $('#osd-on');
+  const osdMode = $('#osd-mode');
+  const osdRight = $('#osd-right');
+  const osdDate = $('#osd-date');
+
+  let currentSource = null;
+  let exporter = null;
+
+  /* Компоновка исходника с VHS OSD-оверлеем (до шейдеров, чтобы текст прошёл весь тракт) */
+  function composeSource(source) {
+    if (!source || !osdOn || !osdOn.checked) return source;
+    const w0 = source.width || source.naturalWidth;
+    const h0 = source.height || source.naturalHeight;
+    const k = Math.min(1, 4096 / Math.max(w0, h0));
+    const w = Math.max(2, Math.round(w0 * k));
+    const h = Math.max(2, Math.round(h0 * k));
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const g = c.getContext('2d');
+    g.drawImage(source, 0, 0, w, h);
+
+    const fs = Math.max(14, Math.round(h * 0.046));
+    const padX = Math.round(w * 0.065);
+    const padY = Math.round(h * 0.075);
+    g.font = '700 ' + fs + 'px "Consolas", "Courier New", monospace';
+    g.textBaseline = 'top';
+    g.lineJoin = 'round';
+    g.lineWidth = Math.max(2, Math.round(fs * 0.14));
+    g.strokeStyle = 'rgba(0,0,0,0.82)';
+
+    const drawOsd = (txt, x, y, align, color) => {
+      if (!txt) return;
+      g.textAlign = align;
+      g.strokeText(txt, x, y);
+      g.fillStyle = color || '#e6ffe8';
+      g.fillText(txt, x, y);
+    };
+
+    const modeTxt = osdMode.value;
+    if (modeTxt === 'REC ●') {
+      drawOsd('REC ', padX, padY, 'left', '#e6ffe8');
+      const rw = g.measureText('REC ').width;
+      drawOsd('●', padX + rw, padY, 'left', '#ff4040');
+    } else {
+      drawOsd(modeTxt, padX, padY, 'left', '#e6ffe8');
+    }
+    drawOsd(osdRight.value.trim(), w - padX, padY, 'right', '#e6ffe8');
+    g.textBaseline = 'bottom';
+    drawOsd(osdDate.value.trim(), padX, h - padY, 'left', '#e6ffe8');
+    return c;
+  }
+
   function showImage() {
     empty.classList.remove('show');
     imeta.textContent = app.size.w + ' × ' + app.size.h + ' px';
+    stage.style.setProperty('--cw', app.size.w + 'px');
+    stage.style.setProperty('--ch', app.size.h + 'px');
+    if (origView && currentSource) {
+      origView.width = app.size.w;
+      origView.height = app.size.h;
+      const og = origView.getContext('2d');
+      og.clearRect(0, 0, origView.width, origView.height);
+      og.drawImage(currentSource, 0, 0, origView.width, origView.height);
+    }
     /* R10: первый кадр — синхронно (rAF не срабатывает в скрытой вкладке) */
     if (pending) { cancelAnimationFrame(pending); pending = 0; }
     app.render();
   }
 
-  let currentSource = null;
-  let exporter = null;
+  function refreshSource() {
+    if (!currentSource) return;
+    app.setImage(composeSource(currentSource), 1920);
+    showImage();
+  }
 
   function loadSource(source) {
     try {
       err.textContent = '';
       currentSource = source;
-      app.setImage(source, 1920);
+      app.setImage(composeSource(source), 1920);
       showImage();
     } catch (e) {
       err.textContent = String(e.message || e);
     }
   }
+
+  [osdOn, osdMode, osdRight, osdDate].forEach((el) => {
+    if (!el) return;
+    el.addEventListener(el.type === 'text' ? 'input' : 'change', refreshSource);
+  });
+
+  /* Зум холста: Вписать -> 100% -> 200% */
+  const zoomBtn = $('#zoom');
+  const ZOOM_MODES = [['fit', 'Масштаб: вписать'], ['100', 'Масштаб: 100%'], ['200', 'Масштаб: 200%']];
+  let zoomIdx = 0;
+  if (zoomBtn) {
+    zoomBtn.addEventListener('click', () => {
+      zoomIdx = (zoomIdx + 1) % ZOOM_MODES.length;
+      const [mode, label] = ZOOM_MODES[zoomIdx];
+      stage.classList.toggle('zoomed', mode !== 'fit');
+      stage.classList.toggle('zoom-100', mode === '100');
+      stage.classList.toggle('zoom-200', mode === '200');
+      zoomBtn.textContent = label;
+      zoomBtn.classList.toggle('active', mode !== 'fit');
+    });
+  }
+
+  /* Интерактивная шторка До / После на холсте */
+  const splitBtn = $('#split');
+  let draggingSplit = false;
+  function updateSplit(clientX) {
+    const r = cwrap.getBoundingClientRect();
+    if (r.width <= 0) return;
+    const pct = Math.max(2, Math.min(98, ((clientX - r.left) / r.width) * 100));
+    cwrap.style.setProperty('--split', pct.toFixed(1) + '%');
+  }
+  if (splitBtn && cwrap) {
+    splitBtn.addEventListener('click', () => {
+      const on = cwrap.classList.toggle('split-on');
+      splitBtn.classList.toggle('active', on);
+    });
+    cwrap.addEventListener('pointerdown', (e) => {
+      if (!cwrap.classList.contains('split-on')) return;
+      draggingSplit = true;
+      cwrap.setPointerCapture(e.pointerId);
+      updateSplit(e.clientX);
+    });
+    cwrap.addEventListener('pointermove', (e) => {
+      if (draggingSplit) updateSplit(e.clientX);
+    });
+    const endDrag = () => { draggingSplit = false; };
+    cwrap.addEventListener('pointerup', endDrag);
+    cwrap.addEventListener('pointercancel', endDrag);
+  }
+
+  /* Сохранение / загрузка своего пресета (JSON) */
+  const presetMsg = $('#preset-msg');
+  function flashPresetMsg(txt) {
+    if (!presetMsg) return;
+    presetMsg.textContent = txt;
+    setTimeout(() => { if (presetMsg.textContent === txt) presetMsg.textContent = ''; }, 1800);
+  }
+  function exportPresetJson() {
+    const out = { std };
+    for (const k of Object.keys(DEFAULTS)) {
+      if (k !== 'time') out[k] = +Number(P[k]).toFixed(4);
+    }
+    return JSON.stringify(out);
+  }
+  function importPresetJson(raw) {
+    const obj = JSON.parse(raw);
+    if (!obj || typeof obj !== 'object') throw new Error('Ожидался JSON-объект');
+    if (comparing) setCompare(false);
+    for (const k of Object.keys(DEFAULTS)) {
+      if (k !== 'time' && typeof obj[k] === 'number' && Number.isFinite(obj[k])) P[k] = obj[k];
+    }
+    if (obj.std === 'PAL' || obj.std === 'NTSC') {
+      std = obj.std;
+      syncStd();
+    }
+    presetBox.querySelectorAll('button').forEach((x) => x.classList.remove('active'));
+    syncSliders();
+    schedule();
+  }
+  $('#preset-copy')?.addEventListener('click', async () => {
+    const json = exportPresetJson();
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(json);
+        flashPresetMsg('Скопировано ✓');
+        return;
+      }
+    } catch { /* fallback below */ }
+    window.prompt('Скопируйте JSON пресета:', json);
+  });
+  $('#preset-load')?.addEventListener('click', () => {
+    const raw = window.prompt('Вставьте JSON пресета:');
+    if (!raw) return;
+    try {
+      err.textContent = '';
+      importPresetJson(raw);
+      flashPresetMsg('Загружено ✓');
+    } catch (ex) {
+      err.textContent = 'Неверный JSON пресета: ' + (ex.message || ex);
+    }
+  });
 
   $('#pick').addEventListener('click', () => $('#file').click());
   $('#file').addEventListener('change', (e) => {
@@ -2032,6 +2311,17 @@ if (typeof window !== 'undefined') {
     }
   });
 
+  $('#step')?.addEventListener('click', () => {
+    if (animating) {
+      animating = false;
+      cancelAnimationFrame(raf);
+      $('#anim').classList.remove('active');
+    }
+    P.time = +(P.time + 1 / 24).toFixed(4);
+    $('#anim').textContent = 'Анимация: пауза';
+    app.render();
+  });
+
   /* Экспорт идёт в полном разрешении исходника (до 4096 px), а не в размере
      превью: превью рендерится в 1920 для отзывчивости. */
   async function renderFull() {
@@ -2049,7 +2339,7 @@ if (typeof window !== 'undefined') {
       exporter = new VhsCrt(off);
     }
     try {
-      exporter.setImage(currentSource, 4096);
+      exporter.setImage(composeSource(currentSource), 4096);
       Object.assign(exporter.params, P);
       return await exporter.toBlob('image/png');
     } finally {
@@ -2089,8 +2379,187 @@ if (typeof window !== 'undefined') {
     setTimeout(() => { btn.textContent = 'PNG'; }, 1200);
   });
 
-  const drop = $('#drop');
-  const stage = $('#stage');
+  /* Запись короткого WebM-клипа (2.5 с) через стандартный MediaRecorder */
+  $('#export-webm')?.addEventListener('click', async (e) => {
+    if (!app.loaded) return;
+    if (typeof MediaRecorder !== 'function' || typeof canvas.captureStream !== 'function') {
+      err.textContent = 'Экспорт WebM не поддерживается этим браузером';
+      return;
+    }
+    const mime = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm']
+      .find((m) => MediaRecorder.isTypeSupported(m));
+    if (!mime) {
+      err.textContent = 'Браузер не поддерживает кодирование WebM';
+      return;
+    }
+    err.textContent = '';
+    if (comparing) setCompare(false);
+    const wasAnimated = animating;
+    if (wasAnimated) $('#anim').click();
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    btn.textContent = 'Запись…';
+    const baseTime = P.time;
+    const chunks = [];
+    let recRaf = 0;
+    try {
+      const stream = canvas.captureStream(30);
+      const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 6_000_000 });
+      rec.ondataavailable = (ev) => { if (ev.data && ev.data.size) chunks.push(ev.data); };
+      const done = new Promise((resolve) => { rec.onstop = resolve; });
+      rec.start();
+      const t0 = performance.now();
+      const dur = 2500;
+      await new Promise((resolve) => {
+        const tick = (now) => {
+          const dt = now - t0;
+          P.time = baseTime + dt / 1000;
+          app.render();
+          if (dt < dur) { recRaf = requestAnimationFrame(tick); } else { resolve(); }
+        };
+        recRaf = requestAnimationFrame(tick);
+      });
+      rec.stop();
+      await done;
+      stream.getTracks().forEach((tr) => tr.stop());
+      const blob = new Blob(chunks, { type: mime });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'vhs-crt-' + P.seed + '.webm';
+      document.body.append(a);
+      a.click();
+      setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+      btn.textContent = 'WebM ✓';
+      setTimeout(() => { btn.textContent = 'WebM'; }, 1200);
+    } catch (ex) {
+      cancelAnimationFrame(recRaf);
+      err.textContent = 'Запись WebM не удалась: ' + (ex.message || ex);
+      btn.textContent = 'WebM';
+    }
+    P.time = baseTime;
+    app.render();
+    btn.disabled = false;
+    if (wasAnimated) $('#anim').click();
+  });
+
+  /* Минимальный ZIP-архиватор без сжатия (store) для пакетной обработки PNG */
+  const CRC_TBL = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    CRC_TBL[i] = c >>> 0;
+  }
+  function crc32(bytes) {
+    let c = 0xffffffff;
+    for (let i = 0; i < bytes.length; i++) c = CRC_TBL[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  }
+  function makeZip(entries) {
+    const enc = new TextEncoder();
+    const parts = [];
+    const central = [];
+    let offset = 0;
+    for (const { name, data } of entries) {
+      const nb = enc.encode(name);
+      const crc = crc32(data);
+      const lh = new ArrayBuffer(30);
+      const lv = new DataView(lh);
+      lv.setUint32(0, 0x04034b50, true);
+      lv.setUint16(4, 20, true);
+      lv.setUint32(14, crc, true);
+      lv.setUint32(18, data.length, true);
+      lv.setUint32(22, data.length, true);
+      lv.setUint16(26, nb.length, true);
+      parts.push(new Uint8Array(lh), nb, data);
+
+      const ch = new ArrayBuffer(46);
+      const cv = new DataView(ch);
+      cv.setUint32(0, 0x02014b50, true);
+      cv.setUint16(4, 20, true);
+      cv.setUint16(6, 20, true);
+      cv.setUint32(16, crc, true);
+      cv.setUint32(20, data.length, true);
+      cv.setUint32(24, data.length, true);
+      cv.setUint16(28, nb.length, true);
+      cv.setUint32(42, offset, true);
+      central.push(new Uint8Array(ch), nb);
+      offset += 30 + nb.length + data.length;
+    }
+    const cdSize = central.reduce((s, u) => s + u.length, 0);
+    const eocd = new ArrayBuffer(22);
+    const ev = new DataView(eocd);
+    ev.setUint32(0, 0x06054b50, true);
+    ev.setUint16(8, entries.length, true);
+    ev.setUint16(10, entries.length, true);
+    ev.setUint32(12, cdSize, true);
+    ev.setUint32(16, offset, true);
+    return new Blob([...parts, ...central, new Uint8Array(eocd)], { type: 'application/zip' });
+  }
+
+  function decodeFile(file) {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Не удалось открыть ' + file.name)); };
+      img.src = url;
+    });
+  }
+
+  const batchBtn = $('#batch');
+  const batchInput = $('#batch-files');
+  batchBtn?.addEventListener('click', () => batchInput?.click());
+  batchInput?.addEventListener('change', async (e) => {
+    const files = [...(e.target.files || [])];
+    e.target.value = '';
+    if (!files.length) return;
+    err.textContent = '';
+    if (comparing) setCompare(false);
+    const wasAnimated = animating;
+    if (wasAnimated) $('#anim').click();
+    batchBtn.disabled = true;
+    const prevMeta = imeta.textContent;
+    const off = document.createElement('canvas');
+    off.width = 2;
+    off.height = 2;
+    let batchEx = null;
+    try {
+      batchEx = new VhsCrt(off);
+      const entries = [];
+      const seen = new Set();
+      for (let i = 0; i < files.length; i++) {
+        imeta.textContent = 'Пакет: ' + (i + 1) + ' / ' + files.length + '…';
+        const img = await decodeFile(files[i]);
+        batchEx.setImage(composeSource(img), 4096);
+        Object.assign(batchEx.params, P);
+        const blob = await batchEx.toBlob('image/png');
+        const data = new Uint8Array(await blob.arrayBuffer());
+        const base = files[i].name.replace(/\.[^.]+$/, '') || ('art-' + (i + 1));
+        let outName = base + '-vhs.png';
+        let n = 2;
+        while (seen.has(outName)) outName = base + '-vhs-' + (n++) + '.png';
+        seen.add(outName);
+        entries.push({ name: outName, data });
+      }
+      const zip = makeZip(entries);
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(zip);
+      a.download = 'vhs-crt-batch-' + P.seed + '.zip';
+      document.body.append(a);
+      a.click();
+      setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+      batchBtn.textContent = 'ZIP ✓';
+      setTimeout(() => { batchBtn.textContent = 'Пакет (ZIP)'; }, 1400);
+    } catch (ex) {
+      err.textContent = 'Пакетная обработка: ' + (ex.message || ex);
+    } finally {
+      if (batchEx) batchEx.dispose();
+      imeta.textContent = prevMeta;
+      batchBtn.disabled = false;
+      if (wasAnimated) $('#anim').click();
+    }
+  });
+
   ['dragenter', 'dragover'].forEach((t) => stage.addEventListener(t, (e) => {
     e.preventDefault(); drop.classList.add('hot');
   }));
@@ -2116,6 +2585,7 @@ if (typeof window !== 'undefined') {
   document.querySelector('#presets button')?.click();
   loadSource(window.__demoFrame());
   window.__app = app;
+  window.__vhsTools = { exportPresetJson, importPresetJson, makeZip };
 })();
 
 })();

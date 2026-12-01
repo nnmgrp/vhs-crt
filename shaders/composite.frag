@@ -76,6 +76,16 @@ float film_grain(vec2 frag, float gs, uint s) {
   return mix(mix(a, b, f.x), mix(c, d, f.x), f.y) - 0.5;
 }
 
+float rf_noise1d(float x, uint row_s, uint salt) {
+  float i = floor(x);
+  float f = fract(x);
+  f = f * f * (3.0 - 2.0 * f);
+  uint ix = uint(max(i, 0.0));
+  float a = rnd(ix * 2654435761u ^ row_s, salt);
+  float b = rnd((ix + 1u) * 2654435761u ^ row_s, salt);
+  return mix(a, b, f);
+}
+
 vec2 barrel(vec2 uv, float curve) {
   vec2 cc = uv * 2.0 - 1.0;
   float r2 = dot(cc, cc);
@@ -161,15 +171,23 @@ void main() {
   float wobble = sin(p.y * 210.0 + t * 11.0) * 0.5 + sin(p.y * 61.0 - t * 5.0) * 0.5;
   p.x += tband * vhs_c.x * (0.012 * wobble + 0.006 * (rnd(rseed, 13u) - 0.5));
 
-  /* Срыв строчной синхронизации в зонах обрыва сигнала (signalLoss) */
+  /* Срыв строчной синхронизации в зонах обрыва сигнала (signalLoss):
+     рваные построчные полосы без искусственной геометрии */
   float sloss = clamp(rsv2.w, 0.0, 1.0);
   float sband = 0.0;
   if (sloss > 0.001) {
-    float sb1 = 1.0 - smoothstep(0.0, 0.08 + 0.24 * sloss, abs(p.y - fract(0.27 + t * 0.31 + float(seed & 31u) * 0.03)));
-    float sb2 = 1.0 - smoothstep(0.0, 0.05 + 0.18 * sloss, abs(p.y - fract(0.74 - t * 0.23 + float((seed >> 4u) & 31u) * 0.03)));
-    float row_tear = step(1.0 - sloss * 0.55, rnd(rseed, 113u));
-    sband = clamp(max(sb1, sb2) * 0.85 + row_tear * 0.45 + sloss * sloss * 0.65, 0.0, 1.0) * sloss;
-    p.x += (rnd(rseed, 115u) - 0.5) * 0.065 * sband * sloss;
+    float row_jit = (rnd(rseed, 113u) - 0.5) * 0.09;
+    float p1 = fract(0.24 + t * 0.27 + float(seed & 31u) * 0.031);
+    float p2 = fract(0.71 - t * 0.19 + float((seed >> 4u) & 31u) * 0.037);
+    float d1 = min(abs(p.y - p1), 1.0 - abs(p.y - p1));
+    float d2 = min(abs(p.y - p2), 1.0 - abs(p.y - p2));
+    float sb1 = 1.0 - smoothstep(0.01, 0.07 + 0.22 * sloss, max(d1 + row_jit, 0.0));
+    float sb2 = 1.0 - smoothstep(0.01, 0.05 + 0.16 * sloss, max(d2 - row_jit * 0.8, 0.0));
+    float burst = smoothstep(1.0 - sloss * 0.42, 1.0, rnd(rseed, 114u));
+    sband = clamp(max(sb1, sb2 * 0.85) * 0.88 + burst * 0.65 + sloss * sloss * 0.48, 0.0, 1.0) * sloss;
+    /* Срыв синхронизации гнёт и рвёт строки горизонтально */
+    float sync_wave = sin(p.y * 47.0 + t * 17.0) * 0.5 + (rnd(rseed, 115u) - 0.5);
+    p.x += sync_wave * 0.055 * sband * (0.4 + 0.6 * sloss);
   }
 
   /* Влияние яркости фигур на горизонтальную синхронизацию (sync pull) и загиб верха VHS (flagging) */
@@ -248,30 +266,34 @@ void main() {
     col = mix(col, vec3(tsnow), tband * vhs_c.x * 0.20 * step(0.45, tsnow));
   }
 
-  /* Шум обрыва сигнала (антенный ТВ-снег, чёрно-белые горизонтальные искры и color-killer) */
+  /* Аналоговый шум обрыва сигнала (1D ЧМ-помехи вдоль строк, штрихи разной длины и color-killer) */
   if (sloss > 0.001) {
     float sl_lum = luma_k(col, bt709);
-    /* Сброс цвета (color-killer) в зонах потери несущей */
-    col = mix(col, vec3(sl_lum), clamp(sband * 0.95 + sloss * 0.35, 0.0, 0.92));
-    /* Горизонтально вытянутые РФ-крупинки (1–3 px) + редкие цветные всплески декодера */
-    float hx = floor(frag.x / max(1.0, sc_f * 1.4));
+    col = mix(col, vec3(sl_lum), clamp(sband * 0.95 + sloss * 0.32, 0.0, 0.94));
     float hy = floor(frag.y / max(1.0, sc_f));
-    uint spid = uint(hx) * 374761393u ^ uint(hy) * 668265263u ^ seed * 1597334677u ^ (tf29 * 2246822519u);
-    uint spid_wide = uint(floor(hx * 0.22)) * 2654435761u ^ uint(hy) * 9277u ^ seed ^ (tf29 * 747796405u);
-    float rf1 = rnd(spid, 117u);
-    float rf2 = rnd(spid_wide, 119u);
-    /* Контрастный чёрно-белый снег с острыми белыми и чёрными искрами */
-    float snow_v = smoothstep(0.18, 0.82, rf1 * 0.72 + rf2 * 0.28);
-    float spark_w = step(1.0 - 0.16 * sloss - 0.22 * sband, rf1) * step(0.35, rf2);
-    float spark_b = step(1.0 - 0.14 * sloss - 0.18 * sband, 1.0 - rf1) * step(0.40, 1.0 - rf2);
-    vec3 snow_col = vec3(snow_v);
-    if (rnd(spid_wide, 121u) > 0.86) {
-      snow_col += (vec3(rnd(spid, 123u), 0.5, rnd(spid, 125u)) - 0.5) * 0.45 * (1.0 - sloss * 0.5);
+    uint srow = uint(max(hy, 0.0)) * 668265263u ^ seed * 1597334677u ^ (tf29 * 2246822519u);
+    float xoff = rnd(srow, 116u) * 251.0;
+    float sx = frag.x / max(1.0, sc_f);
+    /* Три полосы аналогового 1D-шума вдоль строки: мелкий РФ-снег, средние и длинные штрихи */
+    float n_fine = rf_noise1d((sx + xoff) * 0.42, srow, 117u);
+    float n_med = rf_noise1d((sx + xoff * 0.7) * 0.11, srow, 119u);
+    float n_long = rf_noise1d((sx + xoff * 0.3) * 0.032, srow, 121u);
+    float rf_base = n_fine * 0.52 + n_med * 0.33 + n_long * 0.15;
+    /* Характерные горизонтальные ЧМ-всплески (белые и чёрные хвосты демодулятора) */
+    float streak_w = smoothstep(0.76 - 0.14 * sband, 0.92 - 0.08 * sband, n_med * 0.65 + n_fine * 0.35) * smoothstep(0.38, 0.75, n_long);
+    float streak_b = smoothstep(0.76 - 0.14 * sband, 0.92 - 0.08 * sband, (1.0 - n_med) * 0.65 + (1.0 - n_fine) * 0.35) * smoothstep(0.35, 0.75, 1.0 - n_long);
+    float static_luma = clamp((rf_base - 0.5) * 1.45 + 0.46 + (rnd(srow, 122u) - 0.5) * 0.22, 0.02, 0.96);
+    vec3 snow_col = vec3(static_luma);
+    /* Редкие горизонтальные всплески цветности при срыве поднесущей */
+    float cburst = smoothstep(0.82, 0.96, n_long) * (1.0 - sloss * 0.45);
+    if (cburst > 0.01) {
+      snow_col += (vec3(n_med, 0.5, 1.0 - n_fine) - 0.5) * 0.55 * cburst;
     }
-    float snow_mix = clamp(sband * 0.88 + sloss * sloss * 0.52, 0.0, 0.96);
-    col = mix(col, snow_col, snow_mix);
-    col = mix(col, vec3(0.95), spark_w * 0.88);
-    col = mix(col, vec3(0.02), spark_b * 0.85);
+    /* Модуляция плотности шума по горизонтали, чтобы сигнал рвался неравномерными кусками */
+    float patch_m = clamp(sband * (0.55 + 0.65 * n_long) + sloss * sloss * 0.42, 0.0, 0.94);
+    col = mix(col, snow_col, patch_m);
+    col = mix(col, vec3(0.94, 0.94, 0.92), streak_w * clamp(0.45 * sloss + 0.65 * sband, 0.0, 0.90));
+    col = mix(col, vec3(0.03), streak_b * clamp(0.40 * sloss + 0.60 * sband, 0.0, 0.85));
   }
 
   /* Шум головки внизу кадра (head switching) */
@@ -285,16 +307,24 @@ void main() {
   float field_ph = mod(floor(max(t, 0.0) * 59.94 + 0.001), 2.0);
   col *= 1.0 - vhs_d.x * 0.30 * step(0.5, fract((frag.y + field_ph) * 0.5));
 
-  /* Плёночное зерно (24 кадр/с) */
+  /* Органическое двухоктавное плёночное зерно (24 кадр/с, без привязки к регулярной сетке) */
   float fgr = rsv1.z;
   if (fgr > 0.001) {
-    float gs = max(1.0, res.y / 720.0) * 1.4;
+    float gs = max(1.0, res.y / 720.0) * 1.15;
     uint fs = seed ^ (tf24 * 2246822519u);
-    float gl = film_grain(frag, gs, fs) * 2.2;
-    float gb = film_grain(frag + 31.0, gs, fs ^ 0x9e3779b9u) * 2.2;
+    vec2 j_off = vec2(rnd(fs, 43u), rnd(fs, 47u)) * 197.0;
+    vec2 fp = frag + j_off;
+    /* Повёрнутые координаты второй октавы убирают «запечённую» решётку */
+    vec2 fp_rot = vec2(fp.x * 0.8 - fp.y * 0.6, fp.x * 0.6 + fp.y * 0.8) + vec2(53.0, 91.0);
+    float g_fine = film_grain(fp, gs, fs) * 2.1;
+    float g_clump = film_grain(fp_rot, gs * 2.3, fs ^ 0x517cc1b7u) * 2.1;
+    float g_r = film_grain(fp + vec2(17.0, 7.0), gs * 1.35, fs ^ 0x27d4eb2du) * 1.8;
+    float g_b = film_grain(fp + vec2(31.0, 23.0), gs * 1.55, fs ^ 0x9e3779b9u) * 2.0;
+    float g_luma = g_fine * 0.58 + g_clump * 0.42;
     float yc = luma_k(col, bt709);
-    float lw = 0.35 + 0.65 * clamp(4.0 * yc * (1.0 - yc), 0.0, 1.0);
-    col += fgr * 0.11 * lw * (gl * vec3(1.0, 0.97, 0.92) + gb * vec3(0.0, 0.0, 0.18));
+    float lw = 0.30 + 0.70 * clamp(4.0 * yc * (1.0 - yc), 0.0, 1.0);
+    vec3 grain_rgb = vec3(g_luma + g_r * 0.16, g_luma * 0.97, g_luma * 0.92 + g_b * 0.24);
+    col += fgr * 0.115 * lw * grain_rgb;
   }
 
   /* Дефекты 16мм киноплёнки: вертикальные чёрные/светлые царапины, пылинки, мерцание и вспышки */
@@ -460,11 +490,29 @@ void main() {
     lin = lin / (1.0 + max(lin - 0.65, vec3(0.0)) * crt_c.w * 0.65);
   }
 
-  /* Скруглённая рамка (при наличии кривизны) и чёрное поле за пределами бочки */
+  /* Скруглённая рамка, внутренний стеклянный отблеск и паразитное свечение на ободке ЭЛТ */
+  float curve_on = clamp(crt_a.x * 5.0, 0.0, 1.0);
   float bezel = smoothstep(0.0, 0.015, -rounded_box(uv - 0.5, 0.03));
-  lin *= mix(1.0, bezel, clamp(crt_a.x * 5.0, 0.0, 1.0));
   vec2 dd = min(p, 1.0 - p);
-  lin *= smoothstep(-0.0015, 0.0015, min(dd.x, dd.y));
+  float edge_d = min(dd.x, dd.y);
+  float inside = smoothstep(-0.0015, 0.0015, edge_d);
+  float frame_mask = mix(1.0, bezel, curve_on) * inside;
+
+  vec3 rim_glow = vec3(0.0);
+  if (curve_on > 0.01) {
+    /* Ближний свет экрана отражается в толстом изогнутом стекле и на тёмной пластиковой рамке */
+    vec2 pe = clamp(p, texel * 2.0, 1.0 - texel * 2.0);
+    vec3 edge_col = max(texture(u_bloom, pe).rgb * 0.75, to_linear(texture(u_src, pe).rgb) * 0.42);
+    float inner_rim = exp(-max(edge_d, 0.0) * 42.0) * inside;
+    float outer_rim = exp(-max(-edge_d, 0.0) * 48.0) * (1.0 - inside) * bezel;
+    float bezel_lip = (1.0 - bezel) * smoothstep(-0.045, 0.0, -rounded_box(uv - 0.5, 0.03));
+    float glass_fresnel = smoothstep(0.70, 1.25, length(cc)) * 0.016 * inside;
+    float rim_str = (0.35 + 0.65 * clamp(crt_a.x, 0.0, 1.0)) * (0.55 + 0.45 * clamp(crt_c.z + crt_b.y, 0.0, 1.0));
+    rim_glow = edge_col * (inner_rim * 0.16 + outer_rim * 0.24 + bezel_lip * 0.12) * rim_str +
+               vec3(0.85, 0.92, 1.0) * glass_fresnel * curve_on;
+  }
+
+  lin = lin * frame_mask + rim_glow;
 
   vec3 out_rgb = to_srgb(lin);
   vec3 orig = texture(u_orig, uv).rgb;

@@ -86,6 +86,12 @@ const uiChecks = [
   ['Сброс возвращает NTSC 240', (v) => String(v['reset returns NTSC']).startsWith('240|Стандарт: NTSC')],
   ['Кнопка «Сравнить: до» переключает и возвращает mix', (v) => v['compare toggle 0 then restore'] === '0->1'],
   ['Пауза анимации сохраняет кадр и сбрасывается через Сброс', (v) => v['anim pause keeps time'] === true && v['reset zeroes paused time'] === true],
+  ['Шаг «Кадр +1» двигает время на 1/24 с', (v) => v['step +1 advances 1/24s'] === true],
+  ['Шторка До / После включается', (v) => v['split toggles curtain'] === true],
+  ['Зум переключается 100% → 200% → вписать', (v) => v['zoom cycles 100/200/fit'] === true],
+  ['Экспорт/импорт пресета JSON сохраняет параметры', (v) => v['preset JSON roundtrip'] === true],
+  ['VHS OSD рисуется поверх кадра через шейдер (> 200 px)', (v) => v['VHS OSD visible px (>200)'] > 200],
+  ['Пакетный ZIP формирует корректный архив PK\\x03\\x04', (v) => v['batch ZIP valid header'] === true],
   ['R6 value поля file сброшен (1)', (v) => v['R6 input value after change #1'] === '""'],
   ['R6 value поля file сброшен (2)', (v) => v['R6 input value after change #2'] === '""'],
 ];

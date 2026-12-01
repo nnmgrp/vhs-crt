@@ -53,7 +53,10 @@
     overflow: auto;
     position: relative;
   }
-  .canvas-wrap { position: relative; max-width: 100%; max-height: 100%; }
+  .stage.zoomed { align-items: flex-start; justify-content: flex-start; }
+  .canvas-wrap { position: relative; max-width: 100%; max-height: 100%; --split: 50%; user-select: none; }
+  .stage.zoomed .canvas-wrap { max-width: none; max-height: none; }
+  .canvas-wrap.split-on { cursor: ew-resize; }
   canvas {
     display: block;
     max-width: 100%;
@@ -61,6 +64,36 @@
     background: #000;
     box-shadow: 0 0 0 1px #000, 0 18px 60px rgba(0,0,0,.7), 0 0 80px rgba(255,138,61,.06);
   }
+  .stage.zoom-100 canvas { max-width: none; max-height: none; width: var(--cw, auto); height: var(--ch, auto); }
+  .stage.zoom-200 canvas { max-width: none; max-height: none; width: calc(var(--cw, 640px) * 2); height: calc(var(--ch, 360px) * 2); image-rendering: pixelated; }
+  .orig-overlay {
+    display: none; position: absolute; inset: 0; width: 100%; height: 100%;
+    pointer-events: none; box-shadow: none; background: transparent;
+    clip-path: inset(0 calc(100% - var(--split)) 0 0);
+  }
+  .canvas-wrap.split-on .orig-overlay { display: block; }
+  .split-line {
+    display: none; position: absolute; top: 0; bottom: 0; left: var(--split);
+    width: 2px; background: var(--accent); pointer-events: none;
+    box-shadow: 0 0 8px rgba(0,0,0,.85);
+  }
+  .canvas-wrap.split-on .split-line { display: block; }
+  .split-line span {
+    position: absolute; top: 10px; font: 10px/1 var(--mono);
+    background: rgba(14,15,18,.82); color: var(--text);
+    border: 1px solid var(--line); border-radius: 4px; padding: 3px 5px; white-space: nowrap;
+  }
+  .split-line span:first-child { right: 8px; }
+  .split-line span:last-child { left: 8px; color: var(--accent-2); }
+  .osd-grid { display: grid; gap: 6px; font-size: 12px; }
+  .osd-grid label { display: flex; align-items: center; gap: 6px; color: var(--text); cursor: pointer; }
+  .osd-grid input[type=text], .osd-grid select {
+    width: 100%; font: 12px var(--mono); color: var(--text);
+    background: var(--panel-2); border: 1px solid var(--line); border-radius: 5px; padding: 5px 7px;
+  }
+  .preset-tools { display: flex; gap: 6px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
+  .preset-tools button { font-size: 11.5px; padding: 4px 8px; }
+  .preset-msg { font: 11px var(--mono); color: var(--accent-2); }
   .empty {
     position: absolute; inset: 0; display: none; flex-direction: column;
     align-items: center; justify-content: center; gap: 10px; color: var(--muted);
@@ -126,9 +159,12 @@
     <button type="button" id="seed">Новый зонд шума</button>
     <button type="button" id="reset">Сброс</button>
     <button type="button" id="anim">Анимация: выкл</button>
+    <button type="button" id="step" title="Шаг вперёд на 1 кадр (1/24 с)">Кадр +1</button>
     <button type="button" id="cs">Цвет: BT.601</button>
     <button type="button" id="std">Стандарт: NTSC (240 линий)</button>
     <button type="button" id="compare" title="Клик или удержание Пробел">Сравнить: до</button>
+    <button type="button" id="split" title="Интерактивная шторка До / После на холсте">Шторка</button>
+    <button type="button" id="zoom" title="Переключить масштаб: Вписать / 100% / 200%">Масштаб: вписать</button>
   </div>
 </header>
 <main>
@@ -139,14 +175,22 @@
         <button type="button" id="pick" class="primary">Загрузить арт</button>
         <button type="button" id="demo">Демо-сцена</button>
         <button type="button" id="export">PNG</button>
+        <button type="button" id="export-webm" title="Записать 2.5 сек анимации в WebM">WebM</button>
+        <button type="button" id="batch" title="Обработать несколько файлов и скачать ZIP">Пакет (ZIP)</button>
       </div>
       <div class="meta" id="imeta">изображение не загружено</div>
       <input class="file" type="file" id="file" accept="image/*">
+      <input class="file" type="file" id="batch-files" accept="image/*" multiple>
     </section>
 
     <section>
       <h2>Пресеты</h2>
       <div class="row" id="presets"></div>
+      <div class="preset-tools">
+        <button type="button" id="preset-copy">Копировать JSON</button>
+        <button type="button" id="preset-load">Вставить JSON</button>
+        <span class="preset-msg" id="preset-msg"></span>
+      </div>
     </section>
 
     <section>
@@ -158,6 +202,21 @@
       <h2>VHS-тракт</h2>
       <details open><summary>Цвет и хрома</summary><div id="s-color"></div></details>
       <details><summary>Строки и лента</summary><div id="s-tape"></div></details>
+      <details>
+        <summary>OSD / таймкод VHS</summary>
+        <div class="osd-grid">
+          <label><input type="checkbox" id="osd-on"> Показать OSD поверх кадра</label>
+          <select id="osd-mode" aria-label="Режим VHS OSD">
+            <option value="PLAY ▸">PLAY ▸</option>
+            <option value="PAUSE ❚❚">PAUSE ❚❚</option>
+            <option value="REC ●">REC ●</option>
+            <option value="STOP ■">STOP ■</option>
+            <option value="">(без метки)</option>
+          </select>
+          <input type="text" id="osd-right" value="SP  0:14:27" aria-label="Счётчик VHS">
+          <input type="text" id="osd-date" value="AUG. 14 1996" aria-label="Дата VHS">
+        </div>
+      </details>
     </section>
 
     <section>
@@ -170,8 +229,10 @@
   </aside>
 
   <div class="stage" id="stage">
-    <div class="canvas-wrap">
+    <div class="canvas-wrap" id="cwrap">
       <canvas id="view" width="640" height="360"></canvas>
+      <canvas id="orig-view" class="orig-overlay" width="640" height="360" aria-hidden="true"></canvas>
+      <div class="split-line" id="split-line" aria-hidden="true"><span>ДО</span><span>ПОСЛЕ</span></div>
     </div>
     <div class="empty show" id="empty">
       <div class="drop" id="drop">Перетащите PNG / JPG / WEBP / GIF сюда<br><small>или нажмите «Загрузить арт» · Ctrl+V из буфера</small></div>
