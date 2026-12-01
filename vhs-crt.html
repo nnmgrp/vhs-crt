@@ -1307,30 +1307,43 @@ void main() {
   float fscale = max(0.3, paper_a.w) * dpi_k;
   float aniso = clamp(paper_b.x, 0.0, 1.0);
 
-  /* R: 3-октавный рельеф бумаги (волна листа + спутанные волокна целлюлозы + микроворс 2400 DPI) */
-  vec2 stretch = vec2(1.0, 1.0 / (1.0 + 3.2 * aniso));
-  float n_sheet = vnoise(frag / (68.0 * fscale), seed, 11u);
-  float n_fib1 = vnoise((frag * stretch) / (5.2 * fscale), seed, 17u);
-  float n_fib2 = vnoise((rot2(frag, 0.848, 0.530) * vec2(1.0, 0.45)) / (3.8 * fscale), seed, 23u);
-  float n_fib3 = vnoise((rot2(frag, 0.669, -0.743) * vec2(1.0, 0.55)) / (2.4 * fscale), seed, 29u);
-  float n_micro = vnoise(frag / max(1.1, 1.45 * fscale), seed, 31u);
-  float height = clamp(n_sheet * 0.22 + n_fib1 * 0.30 + n_fib2 * 0.22 + n_fib3 * 0.14 + n_micro * 0.12, 0.0, 1.0);
+  /* R: плотный «войлок» переплетённых хлопковых микроволокон с органическим изгибом */
+  vec2 stretch = vec2(1.0, 1.0 / (1.0 + 1.8 * aniso));
+  float n_sheet = vnoise(frag / (38.0 * fscale), seed, 11u);
+  /* Лёгкий domain-warp сгибает волокна, убирая искусственные прямые штрихи */
+  vec2 warp = vec2(
+    vnoise(frag / (5.5 * fscale), seed, 13u) - 0.5,
+    vnoise(frag / (5.5 * fscale), seed, 19u) - 0.5
+  ) * (3.2 * fscale);
+  vec2 fw = frag + warp;
+  float clump = vnoise(fw / (2.3 * fscale), seed, 17u);
+  float f1 = vnoise((rot2(fw, 1.000,  0.000) * stretch * vec2(1.0, 0.52)) / (1.25 * fscale), seed, 23u);
+  float f2 = vnoise((rot2(fw, 0.500,  0.866) * vec2(1.0, 0.52)) / (1.20 * fscale), seed, 29u);
+  float f3 = vnoise((rot2(fw, -0.500, 0.866) * vec2(1.0, 0.52)) / (1.15 * fscale), seed, 33u);
+  float ridge1 = 1.0 - abs(f1 - 0.5) * 2.0;
+  float ridge2 = 1.0 - abs(f2 - 0.5) * 2.0;
+  float ridge3 = 1.0 - abs(f3 - 0.5) * 2.0;
+  float n_micro = vnoise(frag / max(1.0, 0.72 * fscale), seed, 31u);
+  float height = clamp(
+    n_sheet * 0.10 + clump * 0.24 + ridge1 * 0.17 + ridge2 * 0.17 + ridge3 * 0.16 + n_micro * 0.16,
+    0.0, 1.0
+  );
 
-  /* G: капиллярная впитываемость (сильнее во впадинах между волокнами + направленные капилляры) */
-  float cap1 = vnoise((frag * stretch) / (3.6 * fscale), seed ^ 0x517cc1b7u, 37u);
-  float cap2 = vnoise(rot2(frag, 0.92, -0.39) / (10.5 * fscale), seed ^ 0x27d4eb2du, 41u);
-  float absorb = clamp((1.0 - height) * 0.42 + cap1 * 0.38 + cap2 * 0.20, 0.0, 1.0);
+  /* G: капиллярная впитываемость (сильнее вдоль переплетённых волокон и микропор) */
+  float cap1 = vnoise((fw * stretch) / (1.65 * fscale), seed ^ 0x517cc1b7u, 37u);
+  float cap2 = vnoise(rot2(fw, 0.500, -0.866) * vec2(1.0, 0.55) / (2.2 * fscale), seed ^ 0x27d4eb2du, 41u);
+  float absorb = clamp((1.0 - height) * 0.42 + cap1 * 0.34 + cap2 * 0.24, 0.0, 1.0);
 
-  /* B: карта потерь переноса краски — микропоры pinholes + крупные проплешины валика rollerSkips */
+  /* B: карта потерь переноса — мелкие волокнистые просветы/микропоры + полосы сухого валика */
   float pin_amt = clamp(ink_b.x, 0.0, 1.0);
   float skip_amt = clamp(ink_b.y, 0.0, 1.0);
   float void_m = 0.0;
   if (pin_amt > 0.001) {
-    float p_fine = vnoise(frag / max(1.1, 1.75 * fscale), seed ^ 0x9e3779b9u, 43u);
-    float p_med = vnoise(frag / (4.4 * fscale), seed ^ 0x85ebca6bu, 47u);
-    float pit = p_fine * 0.62 + p_med * 0.38;
-    float p_thr = 0.88 - 0.30 * pin_amt;
-    void_m = max(void_m, smoothstep(p_thr, p_thr + 0.12, pit) * (0.45 + 0.55 * pin_amt));
+    float p_fine = vnoise(frag / max(1.0, 1.35 * fscale), seed ^ 0x9e3779b9u, 43u);
+    float p_fib = vnoise((rot2(frag, 0.74, -0.67) * vec2(1.0, 0.32)) / (2.4 * fscale), seed ^ 0x85ebca6bu, 47u);
+    float pit = p_fine * 0.56 + p_fib * 0.44;
+    float p_thr = 0.86 - 0.30 * pin_amt;
+    void_m = max(void_m, smoothstep(p_thr, p_thr + 0.14, pit) * (0.38 + 0.62 * pin_amt));
   }
   if (skip_amt > 0.001) {
     /* Полосы сухого валика (вдоль проката Y) + пятна пыли на офсетной пластине */
@@ -1440,9 +1453,9 @@ void main() {
   vec3 ink_rgb = c0;
   float ink_k = 1.0 - luma709(c0);
 
-  /* Физическое растискивание (dot gain) и краевой наплыв пигмента (ink pooling) */
-  if (dot_gain > 0.001 || pooling > 0.001) {
-    float rad = (0.65 + 1.20 * dot_gain) * max(1.0, fscale * 0.85);
+  /* Физическое растискивание (dot gain), мягкая оптическая PSF сканера и краевой наплыв */
+  if (dot_gain > 0.001 || feather > 0.001 || pooling > 0.001) {
+    float rad = (0.75 + 0.95 * dot_gain + 0.45 * feather) * min(2.2, max(0.85, fscale * 0.65));
     vec2 od = vec2(rad) * texel;
     vec2 od7 = od * 0.7071;
     vec3 cl = sample_src(p_ink - vec2(od.x, 0.0), texel);
@@ -1454,15 +1467,32 @@ void main() {
     vec3 cbl = sample_src(p_ink + vec2(-od7.x,  od7.y), texel);
     vec3 cbr = sample_src(p_ink + vec2( od7.x,  od7.y), texel);
 
-    vec3 c_avg = c0 * 0.20 + (cl + cr + cu + cd) * 0.12 + (ctl + ctr + cbl + cbr) * 0.08;
-    vec3 c_min = min(c0, min(min(cl, cr), min(cu, cd)));
-    vec3 c_min2 = min(c_min, min(min(ctl, ctr), min(cbl, cbr)));
+    /* Плавный 2D-Гаусс (без ступенчатого двойного ореола от min):
+       мелкие изолированные точки-песчинки мягко светлеют до графита, а плашки остаются плотными */
+    vec3 c_avg = c0 * 0.24 + (cl + cr + cu + cd) * 0.12 + (ctl + ctr + cbl + cbr) * 0.07;
+    float soft_w = clamp(dot_gain * 0.85 + feather * 0.95, 0.0, 0.95);
+    ink_rgb = mix(ink_rgb, c_avg, soft_w);
 
     if (dot_gain > 0.001) {
-      /* Белое поле (c_min2 ≈ 1) не темнеет; чёрные штрихи и растр расширяются по впитываемости */
-      vec3 gain_target = mix(c_avg, c_min2, 0.35 + 0.45 * absorb);
-      float g_amt = dot_gain * (0.62 + 0.55 * absorb);
-      ink_rgb = min(ink_rgb, mix(ink_rgb, gain_target, clamp(g_amt, 0.0, 0.96)));
+      /* Нелинейное расширение растра по кривой впитываемости: чистое белое (ink=0) остаётся 0 */
+      vec3 d_k = clamp(1.0 - ink_rgb, 0.0, 1.0);
+      float g_exp = max(0.30, 1.0 - dot_gain * (0.48 + 0.34 * absorb));
+      vec3 gained = vec3(
+        pow(max(d_k.r, 1e-5), g_exp),
+        pow(max(d_k.g, 1e-5), g_exp),
+        pow(max(d_k.b, 1e-5), g_exp)
+      ) * step(vec3(0.002), d_k);
+      ink_rgb = clamp(1.0 - gained, 0.0, 1.0);
+    }
+
+    /* Неравномерность пропечатки каждой точки растра от волокна целлюлозы под ней */
+    if (feather > 0.001 || dot_gain > 0.001) {
+      float k_loc = 1.0 - luma709(ink_rgb);
+      float dot_var = (absorb - 0.50) * 0.42 * clamp(feather + dot_gain * 0.5, 0.0, 1.0);
+      float k_mod = clamp(k_loc * (1.0 + dot_var), 0.0, 1.0);
+      if (k_loc > 0.01) {
+        ink_rgb = mix(vec3(1.0), ink_rgb, k_mod / k_loc);
+      }
     }
 
     if (pooling > 0.001) {
@@ -1710,6 +1740,25 @@ void main() {
     press_rgb.b = mix(press_rgb.b, b_s, cis * 0.42);
   }
 
+  /* Оптическая PSF сканера поверх печати (бархатистый край без ступенек) */
+  float scan_soft = clamp(ink_a.x * 0.58 + ink_a.y * 0.65, 0.0, 0.94);
+  if (scan_soft > 0.001) {
+    vec2 so = vec2(max(1.0, min(2.6, dpi_k * 0.65))) * texel;
+    vec2 so7 = so * 0.7071;
+    vec3 s_blur = (
+      press_rgb * 0.24 +
+      (texture(u_src, clamp(pc + vec2(so.x, 0.0), texel, 1.0 - texel)).rgb +
+       texture(u_src, clamp(pc - vec2(so.x, 0.0), texel, 1.0 - texel)).rgb +
+       texture(u_src, clamp(pc + vec2(0.0, so.y), texel, 1.0 - texel)).rgb +
+       texture(u_src, clamp(pc - vec2(0.0, so.y), texel, 1.0 - texel)).rgb) * 0.12 +
+      (texture(u_src, clamp(pc + vec2( so7.x,  so7.y), texel, 1.0 - texel)).rgb +
+       texture(u_src, clamp(pc + vec2(-so7.x,  so7.y), texel, 1.0 - texel)).rgb +
+       texture(u_src, clamp(pc + vec2( so7.x, -so7.y), texel, 1.0 - texel)).rgb +
+       texture(u_src, clamp(pc + vec2(-so7.x, -so7.y), texel, 1.0 - texel)).rgb) * 0.07
+    );
+    press_rgb = mix(press_rgb, s_blur, scan_soft * 0.88);
+  }
+
   /* Цвет подложки бумаги, старение краёв, вкрапления древесной массы и боковой рельеф лампы */
   vec3 p_col = paper_palette(paper_a.x) * clamp(paper_a.y, 0.5, 1.05);
   float edge_y = clamp(paper_b.z, 0.0, 1.0);
@@ -1720,38 +1769,49 @@ void main() {
     p_col = mix(p_col, aged, em * edge_y * 0.78);
   }
   if (pmap.a > 0.001) {
-    p_col = mix(p_col, p_col * vec3(0.56, 0.48, 0.36), pmap.a * 0.68);
+    /* Тёпло-охристые древесные волоконца и крапинки в белой бумаге */
+    p_col = mix(p_col, p_col * vec3(0.72, 0.58, 0.38), pmap.a * 0.72);
   }
 
   float fstr = clamp(paper_a.z, 0.0, 1.0);
   float bump = clamp(paper_b.w, 0.0, 1.0);
   float dh = 0.0;
   if (bump > 0.001) {
-    vec2 bo = max(1.0, fscale * 0.65) * texel;
+    vec2 bo = max(1.0, fscale * 0.55) * texel;
     float hr = texture(u_paper, clamp(pc + vec2(bo.x, 0.0), texel, 1.0 - texel)).r;
     float hl = texture(u_paper, clamp(pc - vec2(bo.x, 0.0), texel, 1.0 - texel)).r;
     float hu = texture(u_paper, clamp(pc + vec2(0.0, bo.y), texel, 1.0 - texel)).r;
     float hd = texture(u_paper, clamp(pc - vec2(0.0, bo.y), texel, 1.0 - texel)).r;
     dh = (hr - hl) * 0.7 + (hu - hd) * 0.7;
   }
-  float fib_mod = 1.0 + (pmap.r - 0.5) * 0.22 * fstr + dh * 0.45 * bump;
+  float fib_mod = 1.0 + (pmap.r - 0.49) * 0.46 * fstr + dh * 0.48 * bump;
   p_col = clamp(p_col * fib_mod, 0.0, 1.0);
+
+  /* Эффект Юла–Нильсена (оптическая ловушка света в бумаге между плотными точками растра):
+     просветы между близкими чёрными точками темнеют к мягкому серому, как на реальном скане */
+  float trap_amt = clamp(ink_a.x * 0.78 + ink_b.w * 0.55, 0.0, 1.0);
+  if (trap_amt > 0.001) {
+    float local_trap = clamp(blr.a * (1.0 - press.a * 0.25), 0.0, 1.0);
+    p_col *= (1.0 - local_trap * trap_amt * 0.38);
+  }
 
   /* Ореол впитанного масла/связующего вокруг плотной туши (inkHalo) */
   float halo_amt = clamp(ink_b.w, 0.0, 1.0);
   if (halo_amt > 0.001) {
     float outer_h = clamp((blr.a - press.a * 0.55) * 1.65, 0.0, 1.0);
-    p_col = mix(p_col, p_col * vec3(0.92, 0.86, 0.74), outer_h * halo_amt * 0.52);
+    p_col = mix(p_col, p_col * vec3(0.93, 0.89, 0.80), outer_h * halo_amt * 0.45);
   }
 
-  /* Матовый подъём чёрного типографской краски (inkLift) и перемножение в Linear RGB */
+  /* Тёплый графитово-бурый матовый чёрный типографской краски (inkLift) и Linear RGB:
+     при inkLift=0.17 чистый чёрный становится #2c2926 — точно как на реальных 2400 DPI сканах */
   float ilift = clamp(ink_a.w, 0.0, 0.35);
-  vec3 ink_lifted = press_rgb * (1.0 - ilift) + ilift * vec3(0.24, 0.23, 0.22);
+  vec3 ink_lifted = press_rgb * (1.0 - ilift) + ilift * vec3(1.0, 0.96, 0.91);
   vec3 lin = to_linear(p_col) * to_linear(ink_lifted);
 
-  /* Слабый отблеск рельефа волокон сквозь чёрную тушь при макро-скане 2400 DPI */
-  if (bump > 0.001) {
-    lin += max(dh, 0.0) * 0.055 * bump * press.a;
+  /* Войлочная текстура волокон и микрорельеф, просвечивающие поверх матовой чёрной туши */
+  if (fstr > 0.001 || bump > 0.001) {
+    float ink_fib = (pmap.r - 0.44) * 0.068 * fstr + dh * 0.048 * bump;
+    lin = max(lin + vec3(1.0, 0.96, 0.92) * ink_fib * press.a, vec3(0.0));
   }
 
   /* Тень корешка переплёта и неравномерность лампы планшетного сканера */
@@ -2381,21 +2441,21 @@ const PAPER_PRESET_DEFS = [
     cisFringe: 0.14, scannerDust: 0.28, scanNoise: 0.22, contrast: 0.98,
   }, 'Грубая газетная бумага с сухими проплешинами валика, сильным растискиванием и матовым серым чёрным.'],
   ['real', 'Макро 2400 DPI · чистый оттиск', {
-    simDpi: 2400, oneBitMode: 1, colorMode: 0, paperTone: 0.45, paperBright: 0.98,
-    fiberStrength: 0.55, fiberScale: 0.85, grainAniso: 0.60, pulpFlecks: 0.18, edgeYellow: 0.10, bumpLight: 0.58,
-    dotGain: 0.28, feather: 0.38, inkDensity: 1.04, inkLift: 0.07,
-    pinholes: 0.34, rollerSkips: 0.08, inkPooling: 0.24, inkHalo: 0.20,
-    showThrough: 0.08, gutterShadow: 0.06, gutterCurl: 0.0, skew: 0.0, lampVignette: 0.08,
-    cisFringe: 0.14, scannerDust: 0.16, scanNoise: 0.14, contrast: 1.06,
-  }, 'Калиброван под 400% приближение: микроволокна целлюлозы, капиллярный край 1-bit растра, микропоры и CIS-кайма.'],
+    simDpi: 2400, oneBitMode: 1, colorMode: 0, paperTone: 0.06, paperBright: 0.98,
+    fiberStrength: 0.86, fiberScale: 0.92, grainAniso: 0.22, pulpFlecks: 0.24, edgeYellow: 0.04, bumpLight: 0.62,
+    dotGain: 0.36, feather: 0.46, inkDensity: 0.95, inkLift: 0.175,
+    pinholes: 0.18, rollerSkips: 0.04, inkPooling: 0.12, inkHalo: 0.20,
+    showThrough: 0.05, gutterShadow: 0.04, gutterCurl: 0.0, skew: 0.0, lampVignette: 0.04,
+    cisFringe: 0.02, scannerDust: 0.05, scanNoise: 0.14, contrast: 1.02,
+  }, 'Калиброван по реальному 2400 DPI скану: войлочные волокна целлюлозы, оптическая PSF + Юл–Нильсен и тёплый матовый графит.'],
   ['real', 'Макро 2400 DPI · старый оттиск', {
-    simDpi: 2400, oneBitMode: 1, colorMode: 0, paperTone: 1.55, paperBright: 0.94,
-    fiberStrength: 0.82, fiberScale: 1.0, grainAniso: 0.72, pulpFlecks: 0.48, edgeYellow: 0.34, bumpLight: 0.76,
-    dotGain: 0.48, feather: 0.52, inkDensity: 0.98, inkLift: 0.12,
-    pinholes: 0.52, rollerSkips: 0.28, inkPooling: 0.34, inkHalo: 0.44,
-    showThrough: 0.20, gutterShadow: 0.16, gutterCurl: 0.08, skew: 0.15, lampVignette: 0.14,
-    cisFringe: 0.18, scannerDust: 0.34, scanNoise: 0.20, contrast: 1.04,
-  }, 'Рыхлая бумага при 2400 DPI: выраженный рельеф под лампой сканера, потёки туши вдоль волокон, масляный ореол и поры.'],
+    simDpi: 2400, oneBitMode: 1, colorMode: 0, paperTone: 1.35, paperBright: 0.93,
+    fiberStrength: 0.92, fiberScale: 1.05, grainAniso: 0.55, pulpFlecks: 0.52, edgeYellow: 0.28, bumpLight: 0.68,
+    dotGain: 0.54, feather: 0.50, inkDensity: 0.94, inkLift: 0.18,
+    pinholes: 0.38, rollerSkips: 0.22, inkPooling: 0.24, inkHalo: 0.42,
+    showThrough: 0.16, gutterShadow: 0.12, gutterCurl: 0.05, skew: 0.12, lampVignette: 0.12,
+    cisFringe: 0.06, scannerDust: 0.22, scanNoise: 0.22, contrast: 1.02,
+  }, 'Рыхлая бумага при 2400 DPI: выраженная войлочная фактура, мягкие капиллярные края 1-bit растра, тёплый графит и ореол связующего.'],
   ['real', 'Ксерокс / додзинси 90-х', {
     simDpi: 600, oneBitMode: 1, colorMode: 0, paperTone: 0.25, paperBright: 0.98,
     fiberStrength: 0.28, fiberScale: 0.9, grainAniso: 0.40, pulpFlecks: 0.10, edgeYellow: 0.08, bumpLight: 0.18,

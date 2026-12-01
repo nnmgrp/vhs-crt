@@ -60,30 +60,43 @@ void main() {
   float fscale = max(0.3, paper_a.w) * dpi_k;
   float aniso = clamp(paper_b.x, 0.0, 1.0);
 
-  /* R: 3-октавный рельеф бумаги (волна листа + спутанные волокна целлюлозы + микроворс 2400 DPI) */
-  vec2 stretch = vec2(1.0, 1.0 / (1.0 + 3.2 * aniso));
-  float n_sheet = vnoise(frag / (68.0 * fscale), seed, 11u);
-  float n_fib1 = vnoise((frag * stretch) / (5.2 * fscale), seed, 17u);
-  float n_fib2 = vnoise((rot2(frag, 0.848, 0.530) * vec2(1.0, 0.45)) / (3.8 * fscale), seed, 23u);
-  float n_fib3 = vnoise((rot2(frag, 0.669, -0.743) * vec2(1.0, 0.55)) / (2.4 * fscale), seed, 29u);
-  float n_micro = vnoise(frag / max(1.1, 1.45 * fscale), seed, 31u);
-  float height = clamp(n_sheet * 0.22 + n_fib1 * 0.30 + n_fib2 * 0.22 + n_fib3 * 0.14 + n_micro * 0.12, 0.0, 1.0);
+  /* R: плотный «войлок» переплетённых хлопковых микроволокон с органическим изгибом */
+  vec2 stretch = vec2(1.0, 1.0 / (1.0 + 1.8 * aniso));
+  float n_sheet = vnoise(frag / (38.0 * fscale), seed, 11u);
+  /* Лёгкий domain-warp сгибает волокна, убирая искусственные прямые штрихи */
+  vec2 warp = vec2(
+    vnoise(frag / (5.5 * fscale), seed, 13u) - 0.5,
+    vnoise(frag / (5.5 * fscale), seed, 19u) - 0.5
+  ) * (3.2 * fscale);
+  vec2 fw = frag + warp;
+  float clump = vnoise(fw / (2.3 * fscale), seed, 17u);
+  float f1 = vnoise((rot2(fw, 1.000,  0.000) * stretch * vec2(1.0, 0.52)) / (1.25 * fscale), seed, 23u);
+  float f2 = vnoise((rot2(fw, 0.500,  0.866) * vec2(1.0, 0.52)) / (1.20 * fscale), seed, 29u);
+  float f3 = vnoise((rot2(fw, -0.500, 0.866) * vec2(1.0, 0.52)) / (1.15 * fscale), seed, 33u);
+  float ridge1 = 1.0 - abs(f1 - 0.5) * 2.0;
+  float ridge2 = 1.0 - abs(f2 - 0.5) * 2.0;
+  float ridge3 = 1.0 - abs(f3 - 0.5) * 2.0;
+  float n_micro = vnoise(frag / max(1.0, 0.72 * fscale), seed, 31u);
+  float height = clamp(
+    n_sheet * 0.10 + clump * 0.24 + ridge1 * 0.17 + ridge2 * 0.17 + ridge3 * 0.16 + n_micro * 0.16,
+    0.0, 1.0
+  );
 
-  /* G: капиллярная впитываемость (сильнее во впадинах между волокнами + направленные капилляры) */
-  float cap1 = vnoise((frag * stretch) / (3.6 * fscale), seed ^ 0x517cc1b7u, 37u);
-  float cap2 = vnoise(rot2(frag, 0.92, -0.39) / (10.5 * fscale), seed ^ 0x27d4eb2du, 41u);
-  float absorb = clamp((1.0 - height) * 0.42 + cap1 * 0.38 + cap2 * 0.20, 0.0, 1.0);
+  /* G: капиллярная впитываемость (сильнее вдоль переплетённых волокон и микропор) */
+  float cap1 = vnoise((fw * stretch) / (1.65 * fscale), seed ^ 0x517cc1b7u, 37u);
+  float cap2 = vnoise(rot2(fw, 0.500, -0.866) * vec2(1.0, 0.55) / (2.2 * fscale), seed ^ 0x27d4eb2du, 41u);
+  float absorb = clamp((1.0 - height) * 0.42 + cap1 * 0.34 + cap2 * 0.24, 0.0, 1.0);
 
-  /* B: карта потерь переноса краски — микропоры pinholes + крупные проплешины валика rollerSkips */
+  /* B: карта потерь переноса — мелкие волокнистые просветы/микропоры + полосы сухого валика */
   float pin_amt = clamp(ink_b.x, 0.0, 1.0);
   float skip_amt = clamp(ink_b.y, 0.0, 1.0);
   float void_m = 0.0;
   if (pin_amt > 0.001) {
-    float p_fine = vnoise(frag / max(1.1, 1.75 * fscale), seed ^ 0x9e3779b9u, 43u);
-    float p_med = vnoise(frag / (4.4 * fscale), seed ^ 0x85ebca6bu, 47u);
-    float pit = p_fine * 0.62 + p_med * 0.38;
-    float p_thr = 0.88 - 0.30 * pin_amt;
-    void_m = max(void_m, smoothstep(p_thr, p_thr + 0.12, pit) * (0.45 + 0.55 * pin_amt));
+    float p_fine = vnoise(frag / max(1.0, 1.35 * fscale), seed ^ 0x9e3779b9u, 43u);
+    float p_fib = vnoise((rot2(frag, 0.74, -0.67) * vec2(1.0, 0.32)) / (2.4 * fscale), seed ^ 0x85ebca6bu, 47u);
+    float pit = p_fine * 0.56 + p_fib * 0.44;
+    float p_thr = 0.86 - 0.30 * pin_amt;
+    void_m = max(void_m, smoothstep(p_thr, p_thr + 0.14, pit) * (0.38 + 0.62 * pin_amt));
   }
   if (skip_amt > 0.001) {
     /* Полосы сухого валика (вдоль проката Y) + пятна пыли на офсетной пластине */

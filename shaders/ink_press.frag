@@ -72,9 +72,9 @@ void main() {
   vec3 ink_rgb = c0;
   float ink_k = 1.0 - luma709(c0);
 
-  /* Физическое растискивание (dot gain) и краевой наплыв пигмента (ink pooling) */
-  if (dot_gain > 0.001 || pooling > 0.001) {
-    float rad = (0.65 + 1.20 * dot_gain) * max(1.0, fscale * 0.85);
+  /* Физическое растискивание (dot gain), мягкая оптическая PSF сканера и краевой наплыв */
+  if (dot_gain > 0.001 || feather > 0.001 || pooling > 0.001) {
+    float rad = (0.75 + 0.95 * dot_gain + 0.45 * feather) * min(2.2, max(0.85, fscale * 0.65));
     vec2 od = vec2(rad) * texel;
     vec2 od7 = od * 0.7071;
     vec3 cl = sample_src(p_ink - vec2(od.x, 0.0), texel);
@@ -86,15 +86,32 @@ void main() {
     vec3 cbl = sample_src(p_ink + vec2(-od7.x,  od7.y), texel);
     vec3 cbr = sample_src(p_ink + vec2( od7.x,  od7.y), texel);
 
-    vec3 c_avg = c0 * 0.20 + (cl + cr + cu + cd) * 0.12 + (ctl + ctr + cbl + cbr) * 0.08;
-    vec3 c_min = min(c0, min(min(cl, cr), min(cu, cd)));
-    vec3 c_min2 = min(c_min, min(min(ctl, ctr), min(cbl, cbr)));
+    /* Плавный 2D-Гаусс (без ступенчатого двойного ореола от min):
+       мелкие изолированные точки-песчинки мягко светлеют до графита, а плашки остаются плотными */
+    vec3 c_avg = c0 * 0.24 + (cl + cr + cu + cd) * 0.12 + (ctl + ctr + cbl + cbr) * 0.07;
+    float soft_w = clamp(dot_gain * 0.85 + feather * 0.95, 0.0, 0.95);
+    ink_rgb = mix(ink_rgb, c_avg, soft_w);
 
     if (dot_gain > 0.001) {
-      /* Белое поле (c_min2 ≈ 1) не темнеет; чёрные штрихи и растр расширяются по впитываемости */
-      vec3 gain_target = mix(c_avg, c_min2, 0.35 + 0.45 * absorb);
-      float g_amt = dot_gain * (0.62 + 0.55 * absorb);
-      ink_rgb = min(ink_rgb, mix(ink_rgb, gain_target, clamp(g_amt, 0.0, 0.96)));
+      /* Нелинейное расширение растра по кривой впитываемости: чистое белое (ink=0) остаётся 0 */
+      vec3 d_k = clamp(1.0 - ink_rgb, 0.0, 1.0);
+      float g_exp = max(0.30, 1.0 - dot_gain * (0.48 + 0.34 * absorb));
+      vec3 gained = vec3(
+        pow(max(d_k.r, 1e-5), g_exp),
+        pow(max(d_k.g, 1e-5), g_exp),
+        pow(max(d_k.b, 1e-5), g_exp)
+      ) * step(vec3(0.002), d_k);
+      ink_rgb = clamp(1.0 - gained, 0.0, 1.0);
+    }
+
+    /* Неравномерность пропечатки каждой точки растра от волокна целлюлозы под ней */
+    if (feather > 0.001 || dot_gain > 0.001) {
+      float k_loc = 1.0 - luma709(ink_rgb);
+      float dot_var = (absorb - 0.50) * 0.42 * clamp(feather + dot_gain * 0.5, 0.0, 1.0);
+      float k_mod = clamp(k_loc * (1.0 + dot_var), 0.0, 1.0);
+      if (k_loc > 0.01) {
+        ink_rgb = mix(vec3(1.0), ink_rgb, k_mod / k_loc);
+      }
     }
 
     if (pooling > 0.001) {

@@ -121,6 +121,25 @@ void main() {
     press_rgb.b = mix(press_rgb.b, b_s, cis * 0.42);
   }
 
+  /* Оптическая PSF сканера поверх печати (бархатистый край без ступенек) */
+  float scan_soft = clamp(ink_a.x * 0.58 + ink_a.y * 0.65, 0.0, 0.94);
+  if (scan_soft > 0.001) {
+    vec2 so = vec2(max(1.0, min(2.6, dpi_k * 0.65))) * texel;
+    vec2 so7 = so * 0.7071;
+    vec3 s_blur = (
+      press_rgb * 0.24 +
+      (texture(u_src, clamp(pc + vec2(so.x, 0.0), texel, 1.0 - texel)).rgb +
+       texture(u_src, clamp(pc - vec2(so.x, 0.0), texel, 1.0 - texel)).rgb +
+       texture(u_src, clamp(pc + vec2(0.0, so.y), texel, 1.0 - texel)).rgb +
+       texture(u_src, clamp(pc - vec2(0.0, so.y), texel, 1.0 - texel)).rgb) * 0.12 +
+      (texture(u_src, clamp(pc + vec2( so7.x,  so7.y), texel, 1.0 - texel)).rgb +
+       texture(u_src, clamp(pc + vec2(-so7.x,  so7.y), texel, 1.0 - texel)).rgb +
+       texture(u_src, clamp(pc + vec2( so7.x, -so7.y), texel, 1.0 - texel)).rgb +
+       texture(u_src, clamp(pc + vec2(-so7.x, -so7.y), texel, 1.0 - texel)).rgb) * 0.07
+    );
+    press_rgb = mix(press_rgb, s_blur, scan_soft * 0.88);
+  }
+
   /* Цвет подложки бумаги, старение краёв, вкрапления древесной массы и боковой рельеф лампы */
   vec3 p_col = paper_palette(paper_a.x) * clamp(paper_a.y, 0.5, 1.05);
   float edge_y = clamp(paper_b.z, 0.0, 1.0);
@@ -131,38 +150,49 @@ void main() {
     p_col = mix(p_col, aged, em * edge_y * 0.78);
   }
   if (pmap.a > 0.001) {
-    p_col = mix(p_col, p_col * vec3(0.56, 0.48, 0.36), pmap.a * 0.68);
+    /* Тёпло-охристые древесные волоконца и крапинки в белой бумаге */
+    p_col = mix(p_col, p_col * vec3(0.72, 0.58, 0.38), pmap.a * 0.72);
   }
 
   float fstr = clamp(paper_a.z, 0.0, 1.0);
   float bump = clamp(paper_b.w, 0.0, 1.0);
   float dh = 0.0;
   if (bump > 0.001) {
-    vec2 bo = max(1.0, fscale * 0.65) * texel;
+    vec2 bo = max(1.0, fscale * 0.55) * texel;
     float hr = texture(u_paper, clamp(pc + vec2(bo.x, 0.0), texel, 1.0 - texel)).r;
     float hl = texture(u_paper, clamp(pc - vec2(bo.x, 0.0), texel, 1.0 - texel)).r;
     float hu = texture(u_paper, clamp(pc + vec2(0.0, bo.y), texel, 1.0 - texel)).r;
     float hd = texture(u_paper, clamp(pc - vec2(0.0, bo.y), texel, 1.0 - texel)).r;
     dh = (hr - hl) * 0.7 + (hu - hd) * 0.7;
   }
-  float fib_mod = 1.0 + (pmap.r - 0.5) * 0.22 * fstr + dh * 0.45 * bump;
+  float fib_mod = 1.0 + (pmap.r - 0.49) * 0.46 * fstr + dh * 0.48 * bump;
   p_col = clamp(p_col * fib_mod, 0.0, 1.0);
+
+  /* Эффект Юла–Нильсена (оптическая ловушка света в бумаге между плотными точками растра):
+     просветы между близкими чёрными точками темнеют к мягкому серому, как на реальном скане */
+  float trap_amt = clamp(ink_a.x * 0.78 + ink_b.w * 0.55, 0.0, 1.0);
+  if (trap_amt > 0.001) {
+    float local_trap = clamp(blr.a * (1.0 - press.a * 0.25), 0.0, 1.0);
+    p_col *= (1.0 - local_trap * trap_amt * 0.38);
+  }
 
   /* Ореол впитанного масла/связующего вокруг плотной туши (inkHalo) */
   float halo_amt = clamp(ink_b.w, 0.0, 1.0);
   if (halo_amt > 0.001) {
     float outer_h = clamp((blr.a - press.a * 0.55) * 1.65, 0.0, 1.0);
-    p_col = mix(p_col, p_col * vec3(0.92, 0.86, 0.74), outer_h * halo_amt * 0.52);
+    p_col = mix(p_col, p_col * vec3(0.93, 0.89, 0.80), outer_h * halo_amt * 0.45);
   }
 
-  /* Матовый подъём чёрного типографской краски (inkLift) и перемножение в Linear RGB */
+  /* Тёплый графитово-бурый матовый чёрный типографской краски (inkLift) и Linear RGB:
+     при inkLift=0.17 чистый чёрный становится #2c2926 — точно как на реальных 2400 DPI сканах */
   float ilift = clamp(ink_a.w, 0.0, 0.35);
-  vec3 ink_lifted = press_rgb * (1.0 - ilift) + ilift * vec3(0.24, 0.23, 0.22);
+  vec3 ink_lifted = press_rgb * (1.0 - ilift) + ilift * vec3(1.0, 0.96, 0.91);
   vec3 lin = to_linear(p_col) * to_linear(ink_lifted);
 
-  /* Слабый отблеск рельефа волокон сквозь чёрную тушь при макро-скане 2400 DPI */
-  if (bump > 0.001) {
-    lin += max(dh, 0.0) * 0.055 * bump * press.a;
+  /* Войлочная текстура волокон и микрорельеф, просвечивающие поверх матовой чёрной туши */
+  if (fstr > 0.001 || bump > 0.001) {
+    float ink_fib = (pmap.r - 0.44) * 0.068 * fstr + dh * 0.048 * bump;
+    lin = max(lin + vec3(1.0, 0.96, 0.92) * ink_fib * press.a, vec3(0.0));
   }
 
   /* Тень корешка переплёта и неравномерность лампы планшетного сканера */
