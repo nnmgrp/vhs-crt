@@ -1,0 +1,19 @@
+﻿[package]
+name = "vhs-crt"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "VHS / CRT degradation pass for wgpu and WebGL2 (shared GLSL ES 3.00 shaders)"
+
+[lib]
+name = "vhs_crt"
+path = "src/lib.rs"
+
+[dependencies]
+wgpu = { version = "24", default-features = false, features = ["wgsl", "glsl", "naga-ir"] }
+bytemuck = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+wgpu = { version = "24", default-features = false, features = ["wgsl", "glsl", "naga-ir"] }
+naga = { version = "24", features = ["glsl-in", "wgsl-out"] }
+

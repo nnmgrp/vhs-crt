@@ -1,0 +1,5 @@
+﻿node_modules/
+build/
+tests/last-measure.json
+rust/target/
+.office-verify/

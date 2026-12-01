@@ -1,0 +1,2125 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VHS / CRT — деградация артов</title>
+<style>
+  :root {
+    --bg: #0e0f12;
+    --panel: #16181d;
+    --panel-2: #1d2027;
+    --line: #2a2e37;
+    --text: #e8e6e1;
+    --muted: #8d919c;
+    --accent: #ff8a3d;
+    --accent-2: #57d0c0;
+    --mono: ui-monospace, "Cascadia Mono", "Consolas", monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.45 "Segoe UI", system-ui, sans-serif;
+    display: grid;
+    grid-template-rows: auto 1fr;
+    overflow: hidden;
+  }
+  header {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px;
+    padding: 8px 16px;
+    border-bottom: 1px solid var(--line);
+    background: linear-gradient(180deg, #1a1d23, #12141a);
+  }
+  header h1 { font-size: 15px; margin: 0; letter-spacing: .04em; font-weight: 600; white-space: nowrap; }
+  header h1 span { color: var(--accent); }
+  .tag { font: 11px/1 var(--mono); color: var(--muted); border: 1px solid var(--line); padding: 4px 7px; border-radius: 4px; white-space: nowrap; }
+  header .bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  header .bar button { padding: 5px 9px; font-size: 12px; }
+  main { display: grid; grid-template-columns: 340px 1fr; min-height: 0; }
+  aside {
+    border-right: 1px solid var(--line);
+    overflow-y: auto;
+    background: var(--panel);
+    padding: 14px 16px 40px;
+  }
+  .stage {
+    display: flex; align-items: center; justify-content: center;
+    background:
+      radial-gradient(circle at 50% 40%, #1c1f26, #0a0b0e 70%);
+    padding: 24px;
+    min-height: 0;
+    overflow: auto;
+    position: relative;
+  }
+  .canvas-wrap { position: relative; max-width: 100%; max-height: 100%; }
+  canvas {
+    display: block;
+    max-width: 100%;
+    max-height: calc(100vh - 120px);
+    background: #000;
+    box-shadow: 0 0 0 1px #000, 0 18px 60px rgba(0,0,0,.7), 0 0 80px rgba(255,138,61,.06);
+  }
+  .empty {
+    position: absolute; inset: 0; display: none; flex-direction: column;
+    align-items: center; justify-content: center; gap: 10px; color: var(--muted);
+    text-align: center; padding: 24px;
+  }
+  .empty.show { display: flex; }
+  .empty kbd { font: 12px var(--mono); border: 1px solid var(--line); border-radius: 4px; padding: 2px 6px; }
+  .drop { border: 2px dashed #3a3f4a; border-radius: 10px; padding: 30px 34px; transition: .15s; }
+  .drop.hot { border-color: var(--accent); color: var(--text); background: rgba(255,138,61,.05); }
+
+  section { margin-bottom: 18px; }
+  section > h2 {
+    font-size: 11px; text-transform: uppercase; letter-spacing: .12em;
+    color: var(--muted); margin: 0 0 8px; font-weight: 600;
+  }
+  .row { display: flex; gap: 6px; flex-wrap: wrap; }
+  .sub { flex-basis: 100%; font: 11px var(--mono); color: var(--muted); margin-top: 4px; }
+  button {
+    font: inherit; font-size: 12.5px;
+    background: var(--panel-2); color: var(--text);
+    border: 1px solid var(--line); border-radius: 6px;
+    padding: 7px 10px; cursor: pointer; transition: .12s;
+  }
+  button:hover { border-color: #444a57; background: #23262e; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #17120d; font-weight: 600; }
+  button.primary:hover { background: #ff9c58; }
+  button.active { border-color: var(--accent-2); color: var(--accent-2); }
+  .slider { margin-bottom: 9px; }
+  .slider .lbl { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 2px; }
+  .slider .lbl span:last-child { color: var(--accent-2); font-family: var(--mono); font-size: 11.5px; }
+  input[type=range] {
+    -webkit-appearance: none; appearance: none; width: 100%; height: 4px;
+    background: #2b303a; border-radius: 3px; outline: none;
+  }
+  input[type=range]::-webkit-slider-thumb {
+    -webkit-appearance: none; width: 13px; height: 13px; border-radius: 50%;
+    background: var(--accent); border: 2px solid #12141a; cursor: pointer;
+  }
+  input[type=range]::-moz-range-thumb {
+    width: 11px; height: 11px; border-radius: 50%;
+    background: var(--accent); border: 2px solid #12141a; cursor: pointer;
+  }
+  details { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; margin-bottom: 8px; background: #14161b; }
+  details > summary { cursor: pointer; font-size: 12px; color: var(--text); list-style: none; user-select: none; }
+  details > summary::-webkit-details-marker { display: none; }
+  details > summary::before { content: "▸ "; color: var(--accent); }
+  details[open] > summary::before { content: "▾ "; }
+  details[open] > summary { margin-bottom: 8px; }
+  .meta { font: 11px var(--mono); color: var(--muted); margin-top: 6px; }
+  .err { color: #ff6b6b; font-size: 12px; white-space: pre-wrap; }
+  .file { display: none; }
+  @media (max-width: 900px) {
+    main { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+    aside { border-right: none; border-bottom: 1px solid var(--line); max-height: 44vh; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>VHS <span>/</span> CRT — деградация артов</h1>
+  <span class="tag">WebGL2 · GLSL ES 3.00 · naga-ready</span>
+  <div class="bar">
+    <button type="button" id="seed">Новый зонд шума</button>
+    <button type="button" id="reset">Сброс</button>
+    <button type="button" id="anim">Анимация: выкл</button>
+    <button type="button" id="cs">Цвет: BT.601</button>
+    <button type="button" id="std">Стандарт: NTSC (240 линий)</button>
+    <button type="button" id="compare" title="Клик или удержание Пробел">Сравнить: до</button>
+  </div>
+</header>
+<main>
+  <aside>
+    <section>
+      <h2>Изображение</h2>
+      <div class="row">
+        <button type="button" id="pick" class="primary">Загрузить арт</button>
+        <button type="button" id="demo">Демо-сцена</button>
+        <button type="button" id="export">PNG</button>
+      </div>
+      <div class="meta" id="imeta">изображение не загружено</div>
+      <input class="file" type="file" id="file" accept="image/*">
+    </section>
+
+    <section>
+      <h2>Пресеты</h2>
+      <div class="row" id="presets"></div>
+    </section>
+
+    <section>
+      <h2>Общие</h2>
+      <div id="s-common"></div>
+    </section>
+
+    <section>
+      <h2>VHS-тракт</h2>
+      <details open><summary>Цвет и хрома</summary><div id="s-color"></div></details>
+      <details><summary>Строки и лента</summary><div id="s-tape"></div></details>
+    </section>
+
+    <section>
+      <h2>Кинескоп</h2>
+      <details open><summary>Геометрия и маска</summary><div id="s-crt"></div></details>
+      <details><summary>Свечение и цвет</summary><div id="s-glow"></div></details>
+    </section>
+
+    <div class="err" id="err"></div>
+  </aside>
+
+  <div class="stage" id="stage">
+    <div class="canvas-wrap">
+      <canvas id="view" width="640" height="360"></canvas>
+    </div>
+    <div class="empty show" id="empty">
+      <div class="drop" id="drop">Перетащите PNG / JPG / WEBP / GIF сюда<br><small>или нажмите «Загрузить арт» · Ctrl+V из буфера</small></div>
+      <div><small>Обработка идёт в браузере, файлы никуда не отправляются.</small></div>
+    </div>
+  </div>
+</main>
+
+<script>
+/* Сборка из shaders/ и src/ — не редактируйте вручную */
+(function () {
+'use strict';
+const SHADERS = {
+  vert: `#version 300 es
+precision highp float;
+
+/*
+ * Полноэкранный треугольник: три вершины, никаких вычислений из gl_VertexID —
+ * так вершинная стадия без правок принимается и WebGL2, и naga/wgpu.
+ * Атрибут: vec2 в клиповых координатах, буфер из 3 вершин.
+ */
+layout(location = 0) in vec2 a_pos;
+
+out vec2 v_uv;
+
+void main() {
+  v_uv = a_pos * 0.5 + 0.5;
+  gl_Position = vec4(a_pos, 0.0, 1.0);
+}
+`,
+  ntscEnc: `#version 300 es
+precision highp float;
+precision highp int;
+
+layout(std140) uniform Params {
+  vec4 g_time;   // x=w  y=h  z=time  w=seed
+  vec4 g_ctrl;   // x=mix  y=chroma_siting  z=bt709  w=chroma_vert
+  vec4 vhs_a;    // x=noise  y=chroma_sub  z=chroma_shift  w=chroma_drift
+  vec4 vhs_b;    // x=luma_ring  y=blur_h  z=bleed  w=dropout
+  vec4 vhs_c;    // x=tracking  y=jitter  z=black_lift  w=saturation
+  vec4 vhs_d;    // x=interlace  y=contrast  z=gain  w=head_switch
+  vec4 crt_a;    // x=curvature  y=scanline  z=scan_count  w=mask_strength
+  vec4 crt_b;    // x=mask_type  y=bloom  z=vignette  w=warm
+  vec4 crt_c;    // x=bloom_threshold  y=bloom_radius  z=glow  w=crush
+  vec4 rsv0;     // x=texel.x  y=texel.y  z=ghost_echo  w=shadow_tint
+  vec4 rsv1;     // x=aberration  y=dot_crawl  z=film_grain  w=halation
+  vec4 rsv2;     // x=film_damage  y=edge_blur  z=sync_pull  w=unused
+};
+
+uniform sampler2D u_src;
+
+in vec2 v_uv;
+layout(location = 0) out vec4 frag_color;
+
+const float PI = 3.141592653589793;
+const float HASH_A = 2.3283064365386963e-10; /* 1/2^32 */
+
+uint hash_int(uint x) {
+  x ^= x >> 16u;
+  x *= 0x7feb352du;
+  x ^= x >> 15u;
+  x *= 0x846ca68bu;
+  x ^= x >> 16u;
+  return x;
+}
+
+float rnd(uint a, uint b) {
+  return float(hash_int(a ^ hash_int(b))) * HASH_A;
+}
+
+/* BT.601 -> NTSC YIQ; BT.709 -> Rec.709 YCbCr (согласованная пара с ntsc_decode) */
+vec3 rgb_to_chroma(vec3 c, float bt709) {
+  vec3 yiq = vec3(
+    dot(c, vec3(0.299, 0.587, 0.114)),
+    dot(c, vec3(0.5959, -0.2744, -0.3216)),
+    dot(c, vec3(0.2115, -0.5229, 0.3114))
+  );
+  vec3 ycc = vec3(
+    dot(c, vec3(0.2126, 0.7152, 0.0722)),
+    dot(c, vec3(-0.114572, -0.385428, 0.5)),
+    dot(c, vec3(0.5, -0.454153, -0.045847))
+  );
+  return mix(yiq, ycc, bt709);
+}
+
+void main() {
+  vec2 res = max(g_time.xy, vec2(1.0));
+  vec2 uv = clamp(v_uv, 0.0, 1.0);
+  vec2 texel = 1.0 / res;
+  vec2 frag = uv * res;
+  float t = g_time.z;
+  float bt709 = clamp(g_ctrl.z, 0.0, 1.0);
+
+  vec3 c = texture(u_src, clamp(uv, texel, 1.0 - texel)).rgb;
+  vec3 yiq = rgb_to_chroma(c, bt709);
+
+  /* Субдискретизация 4:2:0 и ошибка DVD-позиционирования (chromaSiting):
+     смешивание целочисленных решёток 2×2 и 4×4 (без дробного шага и муара)
+     и сдвиг цветности вправо/вниз при chromaSiting > 0 (работает и без chromaSub). */
+  float sub = clamp(vhs_a.y, 0.0, 1.0);
+  float site = clamp(g_ctrl.y, 0.0, 1.0);
+  float sc = max(1.0, floor(res.y / 480.0));
+  float sc_f = max(1.0, res.y / 480.0);
+  if (sub > 0.001 || site > 0.001) {
+    float sub_eff = 1.0 - pow(1.0 - sub, 2.5);
+    float sub_blk = 1.0 - pow(1.0 - sub, 1.8);
+    float site_e = pow(site, 0.72);
+    vec2 shift_s = vec2(2.8, 2.2) * sc_f * site_e;
+    float b2 = 2.0 * sc;
+    vec2 cell2 = floor(frag / b2) * b2 + 0.5;
+    vec2 iq2 = rgb_to_chroma(texture(u_src, clamp((cell2 + shift_s) * texel, texel, 1.0 - texel)).rgb, bt709).yz;
+    float b4 = 4.0 * sc;
+    vec2 cell4 = floor(frag / b4) * b4 + 0.5;
+    vec2 iq4 = rgb_to_chroma(texture(u_src, clamp((cell4 + shift_s) * texel, texel, 1.0 - texel)).rgb, bt709).yz;
+    vec2 iq420 = mix(iq2, iq4, sub_blk);
+    yiq.yz = mix(yiq.yz, iq420, max(sub_eff, min(1.0, site * 2.0)));
+  }
+
+  /* Вертикальное сглаживание и стекание цветности (PAL delay-line / многопоколенный VHS):
+     5-точечный вертикальный ФНЧ со смещением вниз, заметный даже при малом blurH. */
+  float cvert = clamp(g_ctrl.w, 0.0, 1.0);
+  if (cvert > 0.001) {
+    float cv_e = 1.0 - pow(1.0 - cvert, 2.2);
+    float dy = sc_f * (1.0 + 1.6 * cvert) * texel.y;
+    vec2 v0 = yiq.yz;
+    vec2 vm1 = rgb_to_chroma(texture(u_src, clamp(uv - vec2(0.0, 1.0 * dy), texel, 1.0 - texel)).rgb, bt709).yz;
+    vec2 vm2 = rgb_to_chroma(texture(u_src, clamp(uv - vec2(0.0, 2.2 * dy), texel, 1.0 - texel)).rgb, bt709).yz;
+    vec2 vm3 = rgb_to_chroma(texture(u_src, clamp(uv - vec2(0.0, 3.6 * dy), texel, 1.0 - texel)).rgb, bt709).yz;
+    vec2 vp1 = rgb_to_chroma(texture(u_src, clamp(uv + vec2(0.0, 1.0 * dy), texel, 1.0 - texel)).rgb, bt709).yz;
+    vec2 vavg = (v0 * 0.7 + vm1 * 1.1 + vm2 * 1.0 + vm3 * 0.8 + vp1 * 0.5) / 4.1;
+    yiq.yz = mix(yiq.yz, vavg, cv_e);
+  }
+
+  /* Дропауты на самой ленте (до FIR-декодера, аберрации, сканов и маски):
+     короткая потеря несущей с компенсацией предыдущей строкой, тёмно-белыми
+     всплесками и падением цветности — дальше размывается и звенит вместе с трактом. */
+  float drop = vhs_b.w;
+  if (drop > 0.001) {
+    uint seed = uint(max(g_time.w, 0.0)) + 1u;
+    uint row = uint(floor(uv.y * res.y));
+    uint rseed = seed ^ row * 2654435761u;
+    uint dseed = rseed ^ (uint(floor(t * 29.97 + 0.001)) * 2246822519u);
+    if (rnd(dseed, 17u) < drop * 0.11) {
+      float dstart = rnd(dseed, 31u);
+      float dlen = (0.014 + 0.048 * rnd(dseed, 37u)) * (0.55 + 0.45 * drop);
+      float du = (uv.x - dstart) / max(dlen, 1e-4);
+      if (du >= 0.0 && du <= 1.0) {
+        uint pid = uint(frag.x) * 1973u ^ uint(frag.y) * 9277u ^ seed * 7919u ^ (uint(floor(t * 29.97 + 0.001)) * 40503u);
+        float env = smoothstep(0.0, 0.14, du) * pow(1.0 - du, 1.25);
+        float n1 = rnd(pid, 43u);
+        float n2 = rnd(pid, 59u);
+        vec3 prev = rgb_to_chroma(texture(u_src, clamp(uv - vec2(texel.x, texel.y), texel, 1.0 - texel)).rgb, bt709);
+        /* Смесь яркой RF-вспышки и редкого тёмного провала в начале штриха */
+        float spike = (du < 0.18 && rnd(dseed, 47u) < 0.45) ? (0.04 + 0.15 * n2) :
+                      (n1 > 0.22 ? (0.68 + 0.34 * n2) : (0.12 + 0.25 * n2));
+        float streak = env * (0.45 + 0.55 * n1);
+        yiq.x = mix(yiq.x, mix(prev.x, spike, 0.72), streak * 0.88);
+        yiq.yz = mix(yiq.yz, prev.yz * 0.25 + (vec2(n1, n2) - 0.5) * 0.16, streak * 0.88);
+      }
+    }
+  }
+
+  /* Модуляция поднесущей NTSC (4 отсчёта на цикл, сдвиг фазы по строке и 29.97 Гц)
+     и перекрёстные помехи Y <-> IQ (dot crawl и rainbow) */
+  float dcw = clamp(rsv1.y, 0.0, 1.0);
+  float nx = frag.x / sc;
+  float ny = floor(frag.y);
+  float ph = PI * (mod(ny, 2.0) + mod(floor(t * 29.97 + 0.001), 2.0)) + nx * (PI * 0.5);
+  float cm = cos(ph);
+  float sm = sin(ph);
+
+  float y_mod = yiq.x + dcw * 0.55 * (yiq.y * cm + yiq.z * sm);
+  float i_mod = yiq.y * mix(1.0, 2.0 * cm * cm, dcw) + dcw * 0.45 * yiq.x * cm;
+  float q_mod = yiq.z * mix(1.0, 2.0 * sm * sm, dcw) + dcw * 0.45 * yiq.x * sm;
+
+  /* Упаковка знаковых YIQ в RGBA8: Y ∈ [-0.35, 1.35], I/Q ∈ [-1.2, 1.2] */
+  frag_color = vec4(
+    clamp((y_mod + 0.35) / 1.7, 0.0, 1.0),
+    clamp(i_mod / 2.4 + 0.5, 0.0, 1.0),
+    clamp(q_mod / 2.4 + 0.5, 0.0, 1.0),
+    1.0
+  );
+}
+`,
+  ntscDec: `#version 300 es
+precision highp float;
+precision highp int;
+
+layout(std140) uniform Params {
+  vec4 g_time;   // x=w  y=h  z=time  w=seed
+  vec4 g_ctrl;   // x=mix  y=quality  z=bt709  w=chroma_vert
+  vec4 vhs_a;    // x=noise  y=chroma_sub  z=chroma_shift  w=chroma_drift
+  vec4 vhs_b;    // x=luma_ring  y=blur_h  z=bleed  w=dropout
+  vec4 vhs_c;    // x=tracking  y=jitter  z=black_lift  w=saturation
+  vec4 vhs_d;    // x=interlace  y=contrast  z=gain  w=head_switch
+  vec4 crt_a;    // x=curvature  y=scanline  z=scan_count  w=mask_strength
+  vec4 crt_b;    // x=mask_type  y=bloom  z=vignette  w=warm
+  vec4 crt_c;    // x=bloom_threshold  y=bloom_radius  z=glow  w=crush
+  vec4 rsv0;
+  vec4 rsv1;   // x=aberration  y=dot_crawl  z=film_grain
+  vec4 rsv2;   // x=film_damage  y=edge_blur  z=sync_pull  w=unused
+};
+
+uniform sampler2D u_src;
+uniform sampler2D u_orig;
+
+in vec2 v_uv;
+layout(location = 0) out vec4 frag_color;
+
+vec3 unpack_yiq(vec2 q, vec2 texel) {
+  vec3 v = texture(u_src, clamp(q, texel, 1.0 - texel)).rgb;
+  return vec3(v.x * 1.7 - 0.35, (v.yz - 0.5) * 2.4);
+}
+
+vec3 chroma_to_rgb(vec3 c, float bt709) {
+  vec3 yiq = vec3(
+    c.x + 0.9563 * c.y + 0.6210 * c.z,
+    c.x - 0.2721 * c.y - 0.6474 * c.z,
+    c.x - 1.1070 * c.y + 1.7046 * c.z
+  );
+  vec3 ycc = vec3(
+    c.x + 1.5748 * c.z,
+    c.x - 0.187324 * c.y - 0.468124 * c.z,
+    c.x + 1.8556 * c.y
+  );
+  return mix(yiq, ycc, bt709);
+}
+
+/* Яркость из YIQ с режекторным ядром [1,2,2,2,1]/8 (гасит поднесущую pi/2 и pi),
+   переходящим в горизонтальный ФНЧ под blurH и асимметричный хвост ленты. */
+float filter_luma(vec2 uv, vec2 texel, float dx, float blur_h, float ring, float dcw) {
+  float y0 = unpack_yiq(uv, texel).x;
+  if (blur_h <= 0.001 && ring <= 0.001 && dcw <= 0.001) return y0;
+
+  /* 5-точечный режектор поднесущей при dotCrawl > 0 */
+  float ym2 = unpack_yiq(uv - vec2(2.0 * dx, 0.0), texel).x;
+  float ym1 = unpack_yiq(uv - vec2(1.0 * dx, 0.0), texel).x;
+  float yp1 = unpack_yiq(uv + vec2(1.0 * dx, 0.0), texel).x;
+  float yp2 = unpack_yiq(uv + vec2(2.0 * dx, 0.0), texel).x;
+  float y_notch = (ym2 + 2.0 * ym1 + 2.0 * y0 + 2.0 * yp1 + yp2) * 0.125;
+
+  float y_base = mix(y0, y_notch, dcw);
+  if (blur_h <= 0.001 && ring <= 0.001) return y_base;
+
+  /* Горизонтальный ФНЧ для полосы яркости (SP/LP/EP) с лёгким причинным хвостом */
+  float sig = max(0.35, blur_h * 1.15);
+  float acc = 0.0;
+  float wsum = 0.0;
+  for (int k = -6; k <= 6; k++) {
+    float fk = float(k);
+    float d = fk < 0.0 ? -fk * 0.85 : fk * 1.15;
+    float w = exp(-0.5 * (d / sig) * (d / sig));
+    float s = (k == 0) ? y0 : unpack_yiq(uv + vec2(fk * dx, 0.0), texel).x;
+    acc += s * w;
+    wsum += w;
+  }
+  float y_lp = acc / wsum;
+  float y_out = mix(y_base, y_lp, clamp(blur_h * 0.85, 0.0, 1.0));
+
+  /* Предыскажения / звон (ringing): разница между более резкой и сглаженной кривой */
+  if (ring > 0.001) {
+    float bl = max(blur_h, 0.60) * dx;
+    float yl = unpack_yiq(uv - vec2(bl, 0.0), texel).x;
+    float yr = unpack_yiq(uv + vec2(bl, 0.0), texel).x;
+    float soft = (yl + 2.0 * y0 + yr) * 0.25;
+    y_out += ring * (2.0 * soft - yl - yr) * 0.65;
+  }
+  return y_out;
+}
+
+float chroma_g(int m, float bleed) {
+  if (m < -6 || m > 6) return 0.0;
+  if (bleed <= 0.001) return (m == 0) ? 1.0 : 0.0;
+  float sig = 0.6 + bleed * 2.6;
+  float fm = float(m);
+  float d = (fm < 0.0) ? -fm * 0.65 : fm * 1.35;
+  return exp(-0.5 * (d / sig) * (d / sig));
+}
+
+/* Цветность с низкочастотным горизонтальным FIR на сетке NTSC (dx):
+   ядро свёрнуто с режектором [1,2,2,2,1]/8, поэтому несущая pi/2 и 2*pi
+   гасится в ноль на гладких участках при любом bleed, а асимметрия тянет
+   цветность вправо за контур. */
+vec2 filter_chroma(vec2 cpos, vec2 texel, float dx, float bleed, float dcw) {
+  if (bleed <= 0.001 && dcw <= 0.001) return unpack_yiq(cpos, texel).yz;
+
+  vec2 acc = vec2(0.0);
+  float wsum = 0.0;
+  for (int k = -8; k <= 8; k++) {
+    float g = (chroma_g(k - 2, bleed) + 2.0 * chroma_g(k - 1, bleed) +
+               2.0 * chroma_g(k, bleed) + 2.0 * chroma_g(k + 1, bleed) +
+               chroma_g(k + 2, bleed)) * 0.125;
+    float w = mix(chroma_g(k, bleed), g, dcw);
+    if (w > 0.0001) {
+      vec2 iq = unpack_yiq(cpos + vec2(float(k) * dx, 0.0), texel).yz;
+      acc += iq * w;
+      wsum += w;
+    }
+  }
+  return acc / max(wsum, 1e-5);
+}
+
+void main() {
+  vec2 res = max(g_time.xy, vec2(1.0));
+  vec2 uv = clamp(v_uv, 0.0, 1.0);
+  vec2 texel = 1.0 / res;
+  float bt709 = clamp(g_ctrl.z, 0.0, 1.0);
+  float dcw = clamp(rsv1.y, 0.0, 1.0);
+  float bleed = max(vhs_b.z, 0.0);
+  float blur_h = max(vhs_b.y, 0.0);
+  float ring = vhs_b.x;
+  float sub = clamp(vhs_a.y, 0.0, 1.0);
+  float cvert = clamp(g_ctrl.w, 0.0, 1.0);
+
+  /* Полный обход на нейтральных настройках и при mix = 0 — ноль потерь от упаковки */
+  bool bypass = (g_ctrl.x <= 0.0001) ||
+    (dcw <= 0.001 && blur_h <= 0.001 && bleed <= 0.001 && ring <= 0.001 && vhs_b.w <= 0.001 &&
+     sub <= 0.001 && g_ctrl.y <= 0.001 && abs(vhs_a.z) <= 0.001 && abs(vhs_a.w) <= 0.001 && cvert <= 0.001);
+  if (bypass) {
+    frag_color = vec4(texture(u_orig, uv).rgb, 1.0);
+    return;
+  }
+
+  float sc = max(1.0, floor(res.y / 480.0));
+  float dx = sc * texel.x;
+
+  /* Задержка цветности вправо (знак минус: в точке uv берём хрому левее) */
+  float chroma_drift = vhs_a.w * texel.x * (uv.x - 0.5) * 2.0;
+  vec2 shiftv = vec2(vhs_a.z * texel.x + chroma_drift, 0.0);
+  vec2 cpos = uv - shiftv;
+
+  float y_out = filter_luma(uv, texel, dx, blur_h, ring, dcw);
+  vec2 iq_out = filter_chroma(cpos, texel, dx, bleed, dcw);
+
+  vec3 rgb = chroma_to_rgb(vec3(y_out, iq_out), bt709);
+  frag_color = vec4(clamp(rgb, 0.0, 1.0), 1.0);
+}
+`,
+  pre: `#version 300 es
+precision highp float;
+precision highp int;
+
+layout(std140) uniform Params {
+  vec4 g_time;
+  vec4 g_ctrl;
+  vec4 vhs_a;
+  vec4 vhs_b;
+  vec4 vhs_c;
+  vec4 vhs_d;
+  vec4 crt_a;
+  vec4 crt_b;
+  vec4 crt_c;
+  vec4 rsv0;
+  vec4 rsv1;
+  vec4 rsv2;
+};
+
+uniform sampler2D u_src;
+
+in vec2 v_uv;
+layout(location = 0) out vec4 frag_color;
+
+float to_linear1(float c) {
+  return (c <= 0.04045) ? (c / 12.92) : pow((c + 0.055) / 1.055, 2.4);
+}
+
+vec3 to_linear(vec3 c) {
+  return vec3(to_linear1(c.r), to_linear1(c.g), to_linear1(c.b));
+}
+
+void main() {
+  vec2 uv = v_uv;
+  vec2 st = rsv0.xy;
+
+  vec3 c = (
+    to_linear(texture(u_src, uv + vec2(-1.0, -1.0) * st * 0.5).rgb) +
+    to_linear(texture(u_src, uv + vec2( 1.0, -1.0) * st * 0.5).rgb) +
+    to_linear(texture(u_src, uv + vec2(-1.0,  1.0) * st * 0.5).rgb) +
+    to_linear(texture(u_src, uv + vec2( 1.0,  1.0) * st * 0.5).rgb)
+  ) * 0.25;
+
+  float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  float peak = max(l, max(c.r, max(c.g, c.b)) * 0.72);
+  float thr = to_linear1(clamp(crt_c.x, 0.0, 1.0));
+  float w_bloom = smoothstep(thr, thr + 0.16, peak);
+  /* Паразитное свечение люминофора (glow) захватывает любые светящиеся точки и цветные объекты */
+  float w_glow = smoothstep(0.03, 0.36, peak) * clamp(crt_c.z * 0.50, 0.0, 0.72);
+  float w = max(w_bloom, w_glow);
+
+  frag_color = vec4(c * w, 1.0);
+}
+`,
+  blur: `#version 300 es
+precision highp float;
+precision highp int;
+
+layout(std140) uniform Params {
+  vec4 g_time;
+  vec4 g_ctrl;
+  vec4 vhs_a;
+  vec4 vhs_b;
+  vec4 vhs_c;
+  vec4 vhs_d;
+  vec4 crt_a;
+  vec4 crt_b;
+  vec4 crt_c;
+  vec4 rsv0;
+  vec4 rsv1;
+  vec4 rsv2;
+};
+
+uniform sampler2D u_src;
+
+in vec2 v_uv;
+layout(location = 0) out vec4 frag_color;
+
+void main() {
+  vec2 uv = v_uv;
+  vec2 d = rsv0.xy;
+
+  /* 13-точечный круговой 2D-Гаусс (убирает полосатость и даёт гладкий ореол вокруг точек) */
+  vec3 acc = texture(u_src, uv).rgb * 0.16;
+  acc += (texture(u_src, uv + vec2( d.x,  d.y) * 1.1).rgb +
+          texture(u_src, uv + vec2(-d.x,  d.y) * 1.1).rgb +
+          texture(u_src, uv + vec2( d.x, -d.y) * 1.1).rgb +
+          texture(u_src, uv + vec2(-d.x, -d.y) * 1.1).rgb) * 0.10;
+  acc += (texture(u_src, uv + vec2( d.x * 2.4, 0.0)).rgb +
+          texture(u_src, uv + vec2(-d.x * 2.4, 0.0)).rgb +
+          texture(u_src, uv + vec2(0.0,  d.y * 2.4)).rgb +
+          texture(u_src, uv + vec2(0.0, -d.y * 2.4)).rgb) * 0.07;
+  acc += (texture(u_src, uv + vec2( d.x,  d.y) * 3.4).rgb +
+          texture(u_src, uv + vec2(-d.x,  d.y) * 3.4).rgb +
+          texture(u_src, uv + vec2( d.x, -d.y) * 3.4).rgb +
+          texture(u_src, uv + vec2(-d.x, -d.y) * 3.4).rgb) * 0.04;
+
+  frag_color = vec4(acc, 1.0);
+}
+`,
+  composite: `#version 300 es
+precision highp float;
+precision highp int;
+
+layout(std140) uniform Params {
+  vec4 g_time;   // x=w  y=h  z=time  w=seed
+  vec4 g_ctrl;   // x=mix  y=chroma_siting  z=bt709  w=chroma_vert
+  vec4 vhs_a;    // x=noise  y=chroma_sub  z=chroma_shift  w=chroma_drift
+  vec4 vhs_b;    // x=luma_ring  y=blur_h  z=bleed  w=dropout
+  vec4 vhs_c;    // x=tracking  y=jitter  z=black_lift  w=saturation
+  vec4 vhs_d;    // x=interlace  y=contrast  z=gain  w=head_switch
+  vec4 crt_a;    // x=curvature  y=scanline  z=scan_count  w=mask_strength
+  vec4 crt_b;    // x=mask_type  y=bloom  z=vignette  w=warm
+  vec4 crt_c;    // x=bloom_threshold  y=bloom_radius  z=glow  w=crush
+  vec4 rsv0;     // x=texel.x  y=texel.y  z=ghost_echo  w=shadow_tint
+  vec4 rsv1;     // x=aberration  y=dot_crawl  z=film_grain  w=halation
+  vec4 rsv2;     // x=film_damage  y=edge_blur  z=sync_pull  w=signal_loss
+};
+
+uniform sampler2D u_src;
+uniform sampler2D u_bloom;
+uniform sampler2D u_orig;
+
+in vec2 v_uv;
+layout(location = 0) out vec4 frag_color;
+
+const float PI = 3.141592653589793;
+const float HASH_A = 2.3283064365386963e-10; /* 1/2^32 */
+
+float luma_k(vec3 c, float bt709) {
+  return mix(dot(c, vec3(0.299, 0.587, 0.114)), dot(c, vec3(0.2126, 0.7152, 0.0722)), bt709);
+}
+
+float to_linear1(float c) {
+  return (c <= 0.04045) ? (c / 12.92) : pow((c + 0.055) / 1.055, 2.4);
+}
+
+vec3 to_linear(vec3 c) {
+  vec3 cc = max(c, vec3(0.0));
+  return vec3(to_linear1(cc.r), to_linear1(cc.g), to_linear1(cc.b));
+}
+
+float to_srgb1(float c) {
+  return (c < 0.0031308) ? (c * 12.92) : (1.055 * pow(c, 1.0 / 2.4) - 0.055);
+}
+
+vec3 to_srgb(vec3 c) {
+  vec3 cc = clamp(c, 0.0, 1.0);
+  return vec3(to_srgb1(cc.r), to_srgb1(cc.g), to_srgb1(cc.b));
+}
+
+uint hash_int(uint x) {
+  x ^= x >> 16u;
+  x *= 0x7feb352du;
+  x ^= x >> 15u;
+  x *= 0x846ca68bu;
+  x ^= x >> 16u;
+  return x;
+}
+
+float rnd(uint a, uint b) {
+  return float(hash_int(a ^ hash_int(b))) * HASH_A;
+}
+
+float film_grain(vec2 frag, float gs, uint s) {
+  vec2 g = frag / gs;
+  vec2 i = floor(g);
+  vec2 f = fract(g);
+  f = f * f * (3.0 - 2.0 * f);
+  uint ix = uint(i.x);
+  uint iy = uint(i.y);
+  float a = rnd(ix * 1973u ^ iy * 9277u ^ s, 41u);
+  float b = rnd((ix + 1u) * 1973u ^ iy * 9277u ^ s, 41u);
+  float c = rnd(ix * 1973u ^ (iy + 1u) * 9277u ^ s, 41u);
+  float d = rnd((ix + 1u) * 1973u ^ (iy + 1u) * 9277u ^ s, 41u);
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y) - 0.5;
+}
+
+vec2 barrel(vec2 uv, float curve) {
+  vec2 cc = uv * 2.0 - 1.0;
+  float r2 = dot(cc, cc);
+  float f = 1.0 + curve * 0.10 * r2;
+  return (cc * f) * 0.5 + 0.5;
+}
+
+float rounded_box(vec2 q, float r) {
+  vec2 d = abs(q) - vec2(0.5 - r);
+  return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0) - r;
+}
+
+/* Энергосберегающая RGB-маска по crt-lottes (Public Domain):
+   раздельные веса субпикселей R/G/B вместо скалярного затемнения. */
+vec3 rgb_mask(vec2 mp, float mtype, float strength) {
+  float light = 1.0 + 0.50 * strength;
+  float dark = 1.0 - 0.45 * strength;
+  vec3 m = vec3(dark);
+
+  if (mtype < 0.5) {
+    /* 0: апертурная решётка (вертикальные триады R/G/B) */
+    float px = fract(mp.x / 3.0);
+    if (px < 0.3333) m.r = light;
+    else if (px < 0.6667) m.g = light;
+    else m.b = light;
+  } else if (mtype < 1.5) {
+    /* 1: теневая маска (шахматные триады со сдвигом по строкам) */
+    float odd = (fract(mp.x / 6.0) < 0.5) ? 1.0 : 0.0;
+    float line = (fract((mp.y + odd) * 0.5) < 0.5) ? dark : light;
+    float px = fract(mp.x / 3.0);
+    if (px < 0.3333) m.r = light;
+    else if (px < 0.6667) m.g = light;
+    else m.b = light;
+    m *= mix(1.0, line, 0.55);
+  } else {
+    /* 2: щелевая маска (вертикальные ячейки с перемычками по высоте) */
+    float odd = (fract(mp.x / 6.0) < 0.5) ? 0.5 : 0.0;
+    float slot = (fract(mp.y / 3.0 + odd) < 0.22) ? dark : 1.0;
+    float px = fract(mp.x / 3.0);
+    if (px < 0.3333) m.r = light;
+    else if (px < 0.6667) m.g = light;
+    else m.b = light;
+    m *= mix(1.0, slot, 0.70);
+  }
+  return m;
+}
+
+void main() {
+  vec2 res = max(g_time.xy, vec2(1.0));
+  float t = g_time.z;
+  uint seed = uint(max(g_time.w, 0.0)) + 1u;
+  vec2 uv = clamp(v_uv, 0.0, 1.0);
+  vec2 frag = uv * res;
+  vec2 texel = 1.0 / res;
+  float bt709 = clamp(g_ctrl.z, 0.0, 1.0);
+  float mix_amt = clamp(g_ctrl.x, 0.0, 1.0);
+
+  if (mix_amt <= 0.0001) {
+    frag_color = vec4(texture(u_orig, uv).rgb, 1.0);
+    return;
+  }
+
+  vec2 cc = uv * 2.0 - 1.0;
+
+  /* R9: ослабление бочки на малых кадрах */
+  float curve = crt_a.x * clamp(min(res.x, res.y) / 480.0, 0.35, 1.0);
+  vec2 p = barrel(uv, curve);
+
+  float row = floor(clamp(p.y, 0.0, 1.0) * res.y);
+  float sc_f = max(1.0, res.y / 480.0);
+  uint tf29 = uint(floor(max(t, 0.0) * 29.97 + 0.001));
+  uint tf24 = uint(floor(max(t, 0.0) * 24.0 + 0.001));
+  uint rseed = seed ^ uint(row) * 2654435761u ^ (tf29 * 2246822519u);
+
+  /* Дрожание строк (jitter) с плавной волной и трекинг-полоса по кадру */
+  float h_wave = sin(p.y * 28.0 + t * 9.5 + float(seed & 63u)) * 0.45;
+  p.x += ((rnd(rseed, 11u) - 0.5) * 2.0 + h_wave) * vhs_c.y * texel.x * 2.5;
+  float band_pos = (t <= 0.001) ? 0.055 : fract(0.055 + t * 0.16);
+  float band = 1.0 - smoothstep(0.0, 0.075, abs(p.y - band_pos));
+  float band2_pos = fract(0.62 - t * 0.09);
+  float band2 = (1.0 - smoothstep(0.0, 0.06, abs(p.y - band2_pos))) * smoothstep(0.35, 1.0, vhs_c.x) * 0.65;
+  float tband = max(band, band2);
+  float wobble = sin(p.y * 210.0 + t * 11.0) * 0.5 + sin(p.y * 61.0 - t * 5.0) * 0.5;
+  p.x += tband * vhs_c.x * (0.012 * wobble + 0.006 * (rnd(rseed, 13u) - 0.5));
+
+  /* Срыв строчной синхронизации в зонах обрыва сигнала (signalLoss) */
+  float sloss = clamp(rsv2.w, 0.0, 1.0);
+  float sband = 0.0;
+  if (sloss > 0.001) {
+    float sb1 = 1.0 - smoothstep(0.0, 0.08 + 0.24 * sloss, abs(p.y - fract(0.27 + t * 0.31 + float(seed & 31u) * 0.03)));
+    float sb2 = 1.0 - smoothstep(0.0, 0.05 + 0.18 * sloss, abs(p.y - fract(0.74 - t * 0.23 + float((seed >> 4u) & 31u) * 0.03)));
+    float row_tear = step(1.0 - sloss * 0.55, rnd(rseed, 113u));
+    sband = clamp(max(sb1, sb2) * 0.85 + row_tear * 0.45 + sloss * sloss * 0.65, 0.0, 1.0) * sloss;
+    p.x += (rnd(rseed, 115u) - 0.5) * 0.065 * sband * sloss;
+  }
+
+  /* Влияние яркости фигур на горизонтальную синхронизацию (sync pull) и загиб верха VHS (flagging) */
+  float sp = clamp(rsv2.z, 0.0, 1.0);
+  if (sp > 0.001) {
+    float l_here = luma_k(texture(u_src, clamp(p, texel, 1.0 - texel)).rgb, bt709);
+    float l_left = luma_k(texture(u_src, clamp(p - vec2(10.0 * sc_f * texel.x, 0.0), texel, 1.0 - texel)).rgb, bt709);
+    float l_far = luma_k(texture(u_src, clamp(p - vec2(28.0 * sc_f * texel.x, 0.0), texel, 1.0 - texel)).rgb, bt709);
+    float edge_pull = (l_here - l_left) * 0.65 + (l_here - l_far) * 0.35;
+    float top_flag = smoothstep(0.84, 1.0, p.y);
+    float flag_bend = top_flag * top_flag * (0.65 + 0.35 * sin(t * 7.0 + float(seed & 63u))) * 8.5;
+    float fig_bend = edge_pull * 6.5 + sin(p.y * 19.0 + l_far * 3.5 + t * 4.5) * 1.4;
+    p.x += (fig_bend + flag_bend) * sp * sc_f * texel.x;
+  }
+
+  vec3 col = texture(u_src, clamp(p, texel, 1.0 - texel)).rgb;
+
+  /* Оптический расфокус ЭЛТ к краям и углам экрана (8-точечный круговой мягкий луч) */
+  float eb = clamp(rsv2.y, 0.0, 1.0);
+  if (eb > 0.001) {
+    float edge_r = smoothstep(0.18, 1.12, length(cc));
+    float rad = (0.60 + 1.45 * edge_r) * sc_f * (0.65 + 0.55 * eb);
+    vec2 od = vec2(rad) * texel;
+    vec2 od7 = od * 0.7071;
+    vec3 cl = texture(u_src, clamp(p - vec2(od.x, 0.0), texel, 1.0 - texel)).rgb;
+    vec3 cr = texture(u_src, clamp(p + vec2(od.x, 0.0), texel, 1.0 - texel)).rgb;
+    vec3 cu = texture(u_src, clamp(p - vec2(0.0, od.y), texel, 1.0 - texel)).rgb;
+    vec3 cd = texture(u_src, clamp(p + vec2(0.0, od.y), texel, 1.0 - texel)).rgb;
+    vec3 ctl = texture(u_src, clamp(p + vec2(-od7.x, -od7.y), texel, 1.0 - texel)).rgb;
+    vec3 ctr = texture(u_src, clamp(p + vec2( od7.x, -od7.y), texel, 1.0 - texel)).rgb;
+    vec3 cbl = texture(u_src, clamp(p + vec2(-od7.x,  od7.y), texel, 1.0 - texel)).rgb;
+    vec3 cbr = texture(u_src, clamp(p + vec2( od7.x,  od7.y), texel, 1.0 - texel)).rgb;
+    vec3 cblur = col * 0.20 + (cl + cr + cu + cd) * 0.12 + (ctl + ctr + cbl + cbr) * 0.08;
+    col = mix(col, cblur, clamp(eb * (0.20 + 0.80 * edge_r), 0.0, 1.0));
+  }
+
+  /* Аналоговый хвост/смаз вправо от ярких контуров фигур */
+  if (sp > 0.001) {
+    vec3 t1 = texture(u_src, clamp(p - vec2(4.0 * sc_f * texel.x, 0.0), texel, 1.0 - texel)).rgb;
+    vec3 t2 = texture(u_src, clamp(p - vec2(9.0 * sc_f * texel.x, 0.0), texel, 1.0 - texel)).rgb;
+    vec3 trail = max(t1 * 0.65 + t2 * 0.35 - col, vec3(0.0));
+    col += trail * (sp * 0.36);
+  }
+  vec3 c_raw = col;
+
+  /* Хроматическая аберрация: сдвиговая разница по R и B с сохранением NTSC/VHS-эффекта */
+  float ab = rsv1.x;
+  if (ab > 0.001) {
+    float rr = max(length(cc), 1e-4);
+    vec2 abdir = cc / rr;
+    float abpx = ab * texel.x * (0.25 + rr * 0.85);
+    col.r += texture(u_src, clamp(p + abdir * abpx, texel, 1.0 - texel)).r - c_raw.r;
+    col.b += texture(u_src, clamp(p - abdir * abpx, texel, 1.0 - texel)).b - c_raw.b;
+  }
+
+  /* Эфирное эхо (ghost echo): слабая размытая копия сигнала справа от контуров */
+  float ge = rsv0.z;
+  if (ge > 0.001) {
+    float edx = 14.0 * max(1.0, floor(res.y / 480.0)) * texel.x;
+    vec3 ec = 0.5 * (
+      texture(u_src, clamp(p - vec2(edx - texel.x * 1.5, 0.0), texel, 1.0 - texel)).rgb +
+      texture(u_src, clamp(p - vec2(edx + texel.x * 1.5, 0.0), texel, 1.0 - texel)).rgb
+    );
+    col += (ec - c_raw) * (ge * 0.16);
+  }
+
+  /* Шум ленты (попиксельный, анимированный 29.97 Гц) и РФ-снег внутри полосы трекинга */
+  uint pid = uint(frag.x) * 1973u ^ uint(frag.y) * 9277u ^ seed * 7919u ^ (tf29 * 1664525u);
+  if (vhs_a.x > 0.001) {
+    float yn = (rnd(pid, 19u) - 0.5) * vhs_a.x * 0.18;
+    vec3 cn = vec3(rnd(pid, 23u) - 0.5, 0.0, rnd(pid, 29u) - 0.5) * vhs_a.x * 0.05;
+    col += yn + cn;
+  }
+  if (tband * vhs_c.x > 0.02) {
+    float tsnow = rnd(pid, 61u);
+    col = mix(col, vec3(tsnow), tband * vhs_c.x * 0.20 * step(0.45, tsnow));
+  }
+
+  /* Шум обрыва сигнала (антенный ТВ-снег, чёрно-белые горизонтальные искры и color-killer) */
+  if (sloss > 0.001) {
+    float sl_lum = luma_k(col, bt709);
+    /* Сброс цвета (color-killer) в зонах потери несущей */
+    col = mix(col, vec3(sl_lum), clamp(sband * 0.95 + sloss * 0.35, 0.0, 0.92));
+    /* Горизонтально вытянутые РФ-крупинки (1–3 px) + редкие цветные всплески декодера */
+    float hx = floor(frag.x / max(1.0, sc_f * 1.4));
+    float hy = floor(frag.y / max(1.0, sc_f));
+    uint spid = uint(hx) * 374761393u ^ uint(hy) * 668265263u ^ seed * 1597334677u ^ (tf29 * 2246822519u);
+    uint spid_wide = uint(floor(hx * 0.22)) * 2654435761u ^ uint(hy) * 9277u ^ seed ^ (tf29 * 747796405u);
+    float rf1 = rnd(spid, 117u);
+    float rf2 = rnd(spid_wide, 119u);
+    /* Контрастный чёрно-белый снег с острыми белыми и чёрными искрами */
+    float snow_v = smoothstep(0.18, 0.82, rf1 * 0.72 + rf2 * 0.28);
+    float spark_w = step(1.0 - 0.16 * sloss - 0.22 * sband, rf1) * step(0.35, rf2);
+    float spark_b = step(1.0 - 0.14 * sloss - 0.18 * sband, 1.0 - rf1) * step(0.40, 1.0 - rf2);
+    vec3 snow_col = vec3(snow_v);
+    if (rnd(spid_wide, 121u) > 0.86) {
+      snow_col += (vec3(rnd(spid, 123u), 0.5, rnd(spid, 125u)) - 0.5) * 0.45 * (1.0 - sloss * 0.5);
+    }
+    float snow_mix = clamp(sband * 0.88 + sloss * sloss * 0.52, 0.0, 0.96);
+    col = mix(col, snow_col, snow_mix);
+    col = mix(col, vec3(0.95), spark_w * 0.88);
+    col = mix(col, vec3(0.02), spark_b * 0.85);
+  }
+
+  /* Шум головки внизу кадра (head switching) */
+  float heady = smoothstep(0.02, 0.0, p.y) * vhs_d.w;
+  if (heady > 0.001) {
+    float hl = 0.75 + 0.25 * sin(uv.y * 420.0 + t * 30.0);
+    col = mix(col, vec3(hl), heady * 0.7);
+  }
+
+  /* Чересстрочность (59.94 Гц переключение полей при анимации) */
+  float field_ph = mod(floor(max(t, 0.0) * 59.94 + 0.001), 2.0);
+  col *= 1.0 - vhs_d.x * 0.30 * step(0.5, fract((frag.y + field_ph) * 0.5));
+
+  /* Плёночное зерно (24 кадр/с) */
+  float fgr = rsv1.z;
+  if (fgr > 0.001) {
+    float gs = max(1.0, res.y / 720.0) * 1.4;
+    uint fs = seed ^ (tf24 * 2246822519u);
+    float gl = film_grain(frag, gs, fs) * 2.2;
+    float gb = film_grain(frag + 31.0, gs, fs ^ 0x9e3779b9u) * 2.2;
+    float yc = luma_k(col, bt709);
+    float lw = 0.35 + 0.65 * clamp(4.0 * yc * (1.0 - yc), 0.0, 1.0);
+    col += fgr * 0.11 * lw * (gl * vec3(1.0, 0.97, 0.92) + gb * vec3(0.0, 0.0, 0.18));
+  }
+
+  /* Дефекты 16мм киноплёнки: вертикальные чёрные/светлые царапины, пылинки, мерцание и вспышки */
+  float fd = clamp(rsv2.x, 0.0, 1.0);
+  if (fd > 0.001) {
+    uint f16 = seed ^ (tf24 * 747796405u);
+    uint f_slow = seed ^ ((tf24 / 3u) * 2654435761u);
+
+    /* 3 случайные тонкие вертикальные царапины эмульсии (живые, гуляют и рвутся по Y) */
+    for (int k = 0; k < 3; k++) {
+      float thr = float(k) * 0.30 + 0.04;
+      if (fd > thr) {
+        uint ks = f_slow ^ (uint(k) * 1597334677u);
+        float sx = 0.06 + 0.88 * rnd(ks, 71u);
+        float wobble_x = sin(p.y * (8.0 + float(k) * 4.5) + float(ks & 63u)) * 0.0014;
+        float sw = (0.35 + 0.45 * rnd(ks, 73u)) * sc_f * texel.x;
+        float dist_x = abs(p.x - (sx + wobble_x));
+        if (dist_x < sw * 2.4) {
+          float line_w = exp(-0.5 * (dist_x / max(sw, 1e-5)) * (dist_x / max(sw, 1e-5)));
+          /* Прерывистость царапины по вертикали */
+          float seg = 0.5 + 0.35 * sin(p.y * (13.0 + float(k) * 7.0) + rnd(ks, 79u) * 25.0) +
+                            0.25 * sin(p.y * 37.0 + rnd(ks, 85u) * 19.0);
+          float vis = smoothstep(0.28, 0.68, seg) * clamp((fd - thr) * 2.0, 0.0, 1.0);
+          float s_alpha = line_w * vis * (0.48 + 0.32 * rnd(ks, 81u));
+          bool light_sc = (k == 2) && (rnd(ks, 83u) > 0.45);
+          if (light_sc) {
+            col = mix(col, vec3(0.92, 0.89, 0.82), s_alpha * 0.65);
+          } else {
+            col *= (1.0 - s_alpha * 0.82);
+          }
+        }
+      }
+    }
+
+    /* Пылинки и мелкие чёрные/белые соринки на кадре (меняются каждые 24 кадр/с) */
+    float cell_sz = 44.0 * sc_f;
+    vec2 gpos = frag / cell_sz;
+    vec2 fcell = floor(gpos);
+    vec2 flocal = fract(gpos) - 0.5;
+    uint cx = uint(max(fcell.x, 0.0));
+    uint cy = uint(max(fcell.y, 0.0));
+    uint dcell = cx * 374761393u ^ cy * 668265263u ^ f16;
+    if (rnd(dcell, 87u) < fd * 0.055) {
+      vec2 off = (vec2(rnd(dcell, 89u), rnd(dcell, 91u)) - 0.5) * 0.65;
+      vec2 dv = flocal - off;
+      float ang = rnd(dcell, 93u) * 6.283185;
+      float ca = cos(ang);
+      float sa = sin(ang);
+      vec2 rv = vec2(dv.x * ca - dv.y * sa, (dv.x * sa + dv.y * ca) * (1.4 + 2.2 * rnd(dcell, 95u)));
+      float r_dust = 0.032 + 0.055 * rnd(dcell, 97u);
+      float dm = 1.0 - smoothstep(r_dust * 0.5, r_dust, length(rv));
+      if (rnd(dcell, 99u) < 0.22) {
+        col = mix(col, vec3(0.94, 0.91, 0.85), dm * 0.72);
+      } else {
+        col = mix(col, vec3(0.03, 0.025, 0.02), dm * 0.90);
+      }
+    }
+
+    /* Мерцание проектора и тёплая краевая засветка / редкие вспышки */
+    float flick = (t > 0.001) ? ((rnd(f16, 103u) - 0.5) * 0.14 * fd) : 0.0;
+    col *= (1.0 + flick);
+    float leak_side = (rnd(f_slow, 105u) > 0.5) ? 0.96 : 0.04;
+    float leak_y = 0.15 + 0.70 * rnd(f_slow, 107u);
+    vec2 lp = vec2(leak_side, leak_y);
+    float ldist = length((p - lp) * vec2(1.0, 0.65));
+    float leak = exp(-ldist * ldist * 9.0) * (0.35 + 0.65 * rnd(f_slow, 109u));
+    col += vec3(1.0, 0.60, 0.24) * leak * fd * 0.36;
+    if (t > 0.001 && rnd(f16, 111u) < 0.09 * fd) {
+      col += vec3(0.38, 0.31, 0.20) * fd;
+    }
+  }
+
+  /* Подъём чёрного, тонирование теней плёнки, насыщенность, контраст, усиление, температура */
+  vec3 lift_col = vec3(0.055);
+  float st = clamp(rsv0.w, -1.0, 1.0);
+  if (abs(st) > 0.001) {
+    vec3 cool_lift = vec3(0.025, 0.048, 0.130);
+    vec3 warm_lift = vec3(0.115, 0.070, 0.020);
+    lift_col = (st < 0.0) ? mix(lift_col, cool_lift, -st) : mix(lift_col, warm_lift, st);
+  }
+  col = col * (1.0 - vhs_c.z) + vhs_c.z * lift_col;
+  if (abs(st) > 0.001) {
+    float sh_w = pow(1.0 - clamp(luma_k(col, bt709), 0.0, 1.0), 2.2);
+    col += (lift_col - vec3(0.055)) * sh_w * 1.10;
+  }
+  float lum_c = luma_k(col, bt709);
+  col = mix(vec3(lum_c), col, vhs_c.w);
+  col = (col - 0.5) * clamp(vhs_d.y, 0.2, 3.0) + 0.5;
+  col *= clamp(vhs_d.z, 0.05, 3.0);
+  col *= mix(vec3(1.0), vec3(1.045, 1.0, 0.925), crt_b.w);
+
+  /* ---- Линейное пространство CRT (V1, V2, V5 по crt-lottes) ---- */
+  vec3 lin = to_linear(col);
+
+  /* Гауссовы сканлайны: яркий луч шире, тёмный сжимается */
+  float scan_amt = crt_a.y * clamp((res.y / max(crt_a.z, 1.0) - 1.0) * 0.8, 0.0, 1.0);
+  if (scan_amt > 0.001) {
+    float lum_lin = dot(lin, vec3(0.2126, 0.7152, 0.0722));
+    float d = fract(uv.y * max(crt_a.z, 1.0)) - 0.5;
+    float hard = mix(-8.0, -2.5, clamp(lum_lin, 0.0, 1.0));
+    float w0 = exp2(hard * d * d);
+    float wp = exp2(hard * (d + 1.0) * (d + 1.0));
+    float wn = exp2(hard * (d - 1.0) * (d - 1.0));
+    float beam = (w0 + wp + wn) * mix(1.0, 1.18, clamp(lum_lin, 0.0, 1.0));
+    lin *= mix(vec3(1.0), vec3(beam), scan_amt);
+  }
+
+  /* Энергосберегающая vec3 RGB-маска */
+  float ms = crt_a.w * (0.55 + 0.45 * smoothstep(0.0, 0.55, length(cc)));
+  if (ms > 0.001) {
+    float mscale = max(1.0, res.y / 720.0);
+    lin *= rgb_mask(frag / mscale, crt_b.x, ms);
+  }
+
+  /* 2D-свечение (bloom), широкий паразитный ореол стекла ЭЛТ (glow) и halation в Linear RGB */
+  float blm_s = max(crt_b.y, 0.0);
+  float glw_s = max(crt_c.z, 0.0);
+  float hal = max(rsv1.w, 0.0);
+  if (blm_s > 0.001 || glw_s > 0.001 || hal > 0.001) {
+    vec3 blm0 = texture(u_bloom, clamp(p, texel, 1.0 - texel)).rgb;
+    float r_b = max(crt_c.y, 0.4);
+    vec2 t_off = vec2(r_b * 1.8) * texel;
+    vec3 blm_tight = (
+      blm0 * 0.40 +
+      (texture(u_bloom, clamp(p + vec2( t_off.x, 0.0), texel, 1.0 - texel)).rgb +
+       texture(u_bloom, clamp(p + vec2(-t_off.x, 0.0), texel, 1.0 - texel)).rgb +
+       texture(u_bloom, clamp(p + vec2(0.0,  t_off.y), texel, 1.0 - texel)).rgb +
+       texture(u_bloom, clamp(p + vec2(0.0, -t_off.y), texel, 1.0 - texel)).rgb) * 0.15
+    );
+    if (blm_s > 0.001) {
+      lin += blm_tight * (blm_s * 0.65) * vec3(1.0, 0.96, 0.90);
+    }
+    if (glw_s > 0.001) {
+      /* Гладкое широкое рассеяние в стекле кинескопа без горизонтальных полос */
+      vec2 w1 = vec2(r_b * 3.6) * texel;
+      vec2 w2 = vec2(r_b * 6.5) * texel;
+      vec3 blm_wide = (
+        blm_tight * 0.24 +
+        (texture(u_bloom, clamp(p + vec2( w1.x,  w1.y), texel, 1.0 - texel)).rgb +
+         texture(u_bloom, clamp(p + vec2(-w1.x,  w1.y), texel, 1.0 - texel)).rgb +
+         texture(u_bloom, clamp(p + vec2( w1.x, -w1.y), texel, 1.0 - texel)).rgb +
+         texture(u_bloom, clamp(p + vec2(-w1.x, -w1.y), texel, 1.0 - texel)).rgb) * 0.12 +
+        (texture(u_bloom, clamp(p + vec2( w2.x, 0.0), texel, 1.0 - texel)).rgb +
+         texture(u_bloom, clamp(p + vec2(-w2.x, 0.0), texel, 1.0 - texel)).rgb +
+         texture(u_bloom, clamp(p + vec2(0.0,  w2.y), texel, 1.0 - texel)).rgb +
+         texture(u_bloom, clamp(p + vec2(0.0, -w2.y), texel, 1.0 - texel)).rgb) * 0.07
+      );
+      /* Сильнее проявляется вокруг светящихся точек/объектов, не пережигая их в белый */
+      vec3 surround = 1.0 - clamp(lin, 0.0, 1.0) * 0.42;
+      lin += (blm_tight * 0.28 + blm_wide * 0.56) * glw_s * surround * vec3(1.0, 0.95, 0.88);
+    }
+    if (hal > 0.001) {
+      lin += blm_tight * hal * 0.65 * vec3(1.0, 0.26, 0.05);
+    }
+  }
+
+  /* Виньетка */
+  lin *= 1.0 - crt_b.z * 0.55 * smoothstep(0.30, 1.0, length(cc) * 0.75);
+
+  /* Мягкое ограничение светов только при crush > 0 */
+  lin = max(lin, vec3(0.0));
+  if (crt_c.w > 0.001) {
+    lin = lin / (1.0 + max(lin - 0.65, vec3(0.0)) * crt_c.w * 0.65);
+  }
+
+  /* Скруглённая рамка (при наличии кривизны) и чёрное поле за пределами бочки */
+  float bezel = smoothstep(0.0, 0.015, -rounded_box(uv - 0.5, 0.03));
+  lin *= mix(1.0, bezel, clamp(crt_a.x * 5.0, 0.0, 1.0));
+  vec2 dd = min(p, 1.0 - p);
+  lin *= smoothstep(-0.0015, 0.0015, min(dd.x, dd.y));
+
+  vec3 out_rgb = to_srgb(lin);
+  vec3 orig = texture(u_orig, uv).rgb;
+  out_rgb = mix(orig, out_rgb, mix_amt);
+
+  frag_color = vec4(clamp(out_rgb, 0.0, 1.0), 1.0);
+}
+`,
+};
+
+/**
+ *
+ */
+
+const SLOT_ORDER = ['g_time', 'g_ctrl', 'vhs_a', 'vhs_b', 'vhs_c', 'vhs_d', 'crt_a', 'crt_b', 'crt_c', 'rsv0', 'rsv1', 'rsv2'];
+
+const PARAM_LAYOUT = [
+  ['resolution', 'g_time', 0], ['time', 'g_time', 2], ['seed', 'g_time', 3],
+  ['mix', 'g_ctrl', 0], ['chromaSiting', 'g_ctrl', 1], ['colorSpace', 'g_ctrl', 2], ['chromaVert', 'g_ctrl', 3],
+  ['chromaSub', 'vhs_a', 1], ['chromaShift', 'vhs_a', 2], ['chromaDrift', 'vhs_a', 3],
+  ['noise', 'vhs_a', 0], ['lumaRing', 'vhs_b', 0], ['blurH', 'vhs_b', 1], ['bleed', 'vhs_b', 2], ['dropout', 'vhs_b', 3],
+  ['tracking', 'vhs_c', 0], ['jitter', 'vhs_c', 1], ['blackLift', 'vhs_c', 2], ['saturation', 'vhs_c', 3],
+  ['interlace', 'vhs_d', 0], ['contrast', 'vhs_d', 1], ['gain', 'vhs_d', 2], ['headSwitch', 'vhs_d', 3],
+  ['curvature', 'crt_a', 0], ['scanline', 'crt_a', 1], ['scanCount', 'crt_a', 2], ['maskStrength', 'crt_a', 3],
+  ['maskType', 'crt_b', 0], ['bloom', 'crt_b', 1], ['vignette', 'crt_b', 2], ['warm', 'crt_b', 3],
+  ['bloomThreshold', 'crt_c', 0], ['bloomRadius', 'crt_c', 1], ['glow', 'crt_c', 2], ['crush', 'crt_c', 3],
+  ['aberration', 'rsv1', 0], ['dotCrawl', 'rsv1', 1], ['filmGrain', 'rsv1', 2], ['halation', 'rsv1', 3],
+  ['ghostEcho', 'rsv0', 2], ['shadowTint', 'rsv0', 3],
+  ['filmDamage', 'rsv2', 0], ['edgeBlur', 'rsv2', 1], ['syncPull', 'rsv2', 2], ['signalLoss', 'rsv2', 3],
+];
+
+const UBO_FLOATS = SLOT_ORDER.length * 4;
+
+const DEFAULTS = {
+  mix: 1, colorSpace: 0, seed: 1337, time: 0,
+  chromaSub: 0.85, chromaShift: 2.2, chromaDrift: 1.6,
+  noise: 0.16, lumaRing: 0.12, blurH: 0.75, bleed: 0.42, dropout: 0.30,
+  tracking: 0.30, jitter: 0.22, blackLift: 0.07, saturation: 0.84,
+  interlace: 0.35, contrast: 1.06, gain: 0.94, headSwitch: 0.55,
+  curvature: 0.42, scanline: 0.32, scanCount: 240, maskStrength: 0.42,
+  maskType: 1, bloom: 0.24, vignette: 0.55, warm: 0.55,
+  bloomThreshold: 0.55, bloomRadius: 1.6, glow: 0.55, crush: 1.6, aberration: 1.4,
+  dotCrawl: 0, filmGrain: 0, chromaVert: 0,
+  chromaSiting: 0, ghostEcho: 0, shadowTint: 0, halation: 0,
+  filmDamage: 0, edgeBlur: 0, syncPull: 0, signalLoss: 0,
+};
+
+/* ---- Реальные режимы -------------------------------------------------------
+   Полосы пропускания и задержка цветности калиброваны по ntsc-rs (MIT):
+     SP: яркость 2.4 МГц, цветность 0.32 МГц, задержка цветности вправо (4 отсч.)
+     LP: яркость 1.9 МГц, цветность 0.30 МГц, задержка (5 отсч.)
+     EP: яркость 1.4 МГц, цветность 0.28 МГц, задержка (6 отсч.)
+     LD: ~400 ТВЛ (5.0 МГц), широкая цветность; Эфир (AIR): ~4.2 МГц (330 ТВЛ)
+   Дополнительно: chromaVert — вертикальное усреднение цветности (chroma_vert_blend),
+   chromaSub = 0 (у аналоговой ленты цветность ограничена по горизонтали, а не 4:2:0). */
+const SCAN_LINES = { NTSC: 240, PAL: 288 };
+
+const SIGNAL = {
+  SP: { tvl: 240, ctvl: 40, blurH: 0.72, bleed: 0.50, chromaVert: 0.45, noise: 0.08, dropout: 0.06, tracking: 0.05, jitter: 0.05, syncPull: 0.14, headSwitch: 0.22, chromaShift: 1.4, chromaDrift: 0.5, saturation: 0.92, blackLift: 0.04, lumaRing: 0.14 },
+  LP: { tvl: 210, ctvl: 35, blurH: 0.92, bleed: 0.62, chromaVert: 0.65, noise: 0.14, dropout: 0.14, tracking: 0.10, jitter: 0.09, syncPull: 0.22, headSwitch: 0.32, chromaShift: 1.8, chromaDrift: 0.8, saturation: 0.86, blackLift: 0.06, lumaRing: 0.12 },
+  EP: { tvl: 170, ctvl: 30, blurH: 1.25, bleed: 0.78, chromaVert: 0.85, noise: 0.22, dropout: 0.26, tracking: 0.20, jitter: 0.15, syncPull: 0.34, headSwitch: 0.46, chromaShift: 2.3, chromaDrift: 1.2, saturation: 0.80, blackLift: 0.08, lumaRing: 0.10 },
+  LD: { tvl: 400, ctvl: 70, blurH: 0.35, bleed: 0.20, chromaVert: 0.0, noise: 0.04, dropout: 0.02, tracking: 0, jitter: 0.02, syncPull: 0.04, headSwitch: 0, chromaShift: 0.3, chromaDrift: 0, saturation: 0.98, blackLift: 0.02, lumaRing: 0.12 },
+  AIR: { tvl: 330, ctvl: 100, blurH: 0.45, bleed: 0.15, chromaVert: 0.0, noise: 0.03, dropout: 0, tracking: 0, jitter: 0.02, syncPull: 0.08, headSwitch: 0, chromaShift: 0.2, chromaDrift: 0, saturation: 1.0, blackLift: 0.02, lumaRing: 0.08 },
+};
+
+const DISPLAY = {
+  consumer: { maskType: 1, maskStrength: 0.32, scanline: 0.30, curvature: 0.24, edgeBlur: 0.32, vignette: 0.22, bloom: 0.16, bloomThreshold: 0.58, bloomRadius: 1.8, glow: 0.28, warm: 0.20, crush: 0.7, aberration: 0.8, interlace: 0.22, contrast: 1.02, gain: 0.99 },
+  broadcast: { maskType: 0, maskStrength: 0.34, scanline: 0.45, curvature: 0.05, edgeBlur: 0.08, vignette: 0.08, bloom: 0.10, bloomThreshold: 0.62, bloomRadius: 1.4, glow: 0.20, warm: 0.06, crush: 0.5, aberration: 0.3, interlace: 0.20, contrast: 1.0, gain: 1.0 },
+};
+
+function realPreset(sig, disp) {
+  const s = SIGNAL[sig];
+  return Object.assign({
+    mix: 1, chromaSub: 0,
+    blurH: s.blurH, bleed: s.bleed, chromaVert: s.chromaVert,
+    noise: s.noise, dropout: s.dropout, tracking: s.tracking, jitter: s.jitter, syncPull: s.syncPull, headSwitch: s.headSwitch,
+    chromaShift: s.chromaShift, chromaDrift: s.chromaDrift, saturation: s.saturation,
+    blackLift: s.blackLift, lumaRing: s.lumaRing,
+  }, DISPLAY[disp]);
+}
+
+const REAL_NAMES = [
+  ['VHS SP · бытовой ТВ', 'SP', 'consumer'], ['VHS LP · бытовой ТВ', 'LP', 'consumer'], ['VHS EP · бытовой ТВ', 'EP', 'consumer'],
+  ['VHS SP · вещательный монитор', 'SP', 'broadcast'], ['VHS LP · вещательный монитор', 'LP', 'broadcast'], ['VHS EP · вещательный монитор', 'EP', 'broadcast'],
+  ['Эфир · бытовой ТВ', 'AIR', 'consumer'], ['Эфир · вещательный монитор', 'AIR', 'broadcast'],
+];
+
+/* Старое аниме: цепочка «целлулоид → киноплёнка → телесъёмка → лента/LD → ЭЛТ».
+   К реальным режимам добавлены плёночное зерно, dot crawl композитного NTSC и
+   холодная точка белого японских ТВ (отрицательный warm ≈ 9300 K).
+   Числа зерна и dot crawl — художественные, эталонов у них нет. */
+const ANIME = [
+  ['Аниме 80-е · 16мм плёнка', 'LD', 'consumer', {
+    filmGrain: 0.28, filmDamage: 0.45, halation: 0.45, shadowTint: 0.45, blackLift: 0.06, saturation: 0.88, warm: 0.30,
+    bleed: 0.16, blurH: 0.42, noise: 0.04, dropout: 0, jitter: 0.04, syncPull: 0.04, aberration: 0.6,
+    curvature: 0.14, edgeBlur: 0.28, maskStrength: 0.14, scanline: 0.12, interlace: 0.0, vignette: 0.18,
+  }, 'Киноплёнка 16 мм: царапины, пылинки и краевые засветки, красный halation на светах, тёплые тени и мягкая оптика.'],
+  ['Аниме 80-е · плёнка + VHS', 'LP', 'consumer', {
+    filmGrain: 0.25, filmDamage: 0.28, dotCrawl: 0.12, halation: 0.35, ghostEcho: 0.15, shadowTint: 0.25,
+    saturation: 0.84, warm: 0.30, bleed: 0.48, blackLift: 0.07, contrast: 1.02, gain: 0.99,
+    headSwitch: 0.26, dropout: 0.12, tracking: 0.06, jitter: 0.07, syncPull: 0.24, noise: 0.09,
+    vignette: 0.20, bloom: 0.16, glow: 0.26, curvature: 0.20, edgeBlur: 0.34, chromaShift: 1.5, maskStrength: 0.18, scanline: 0.18, interlace: 0.18,
+  }, 'Выцветшая плёнка с царапинами, halation и зерном, затем VHS LP: мягкое растекание, изгиб строк и расфокус краёв ЭЛТ.'],
+  ['Аниме 90-е · ТВ NTSC-J', 'AIR', 'consumer', {
+    filmGrain: 0.14, dotCrawl: 0.42, ghostEcho: 0.30, halation: 0.20, warm: -0.35, shadowTint: -0.35,
+    saturation: 1.04, bleed: 0.22, blurH: 0.60, noise: 0.05, syncPull: 0.16, edgeBlur: 0.26, maskStrength: 0.20, scanline: 0.22, interlace: 0.20,
+  }, 'Эфирный NTSC: dot crawl на контурах, эфирное эхо вправо, холодная точка белого японских ТВ (≈ 9300 K).'],
+  ['Аниме 90-е · LaserDisc', 'LD', 'consumer', {
+    filmGrain: 0.18, dotCrawl: 0.25, halation: 0.22, warm: -0.15, syncPull: 0.06, edgeBlur: 0.14, maskStrength: 0.18, scanline: 0.20, interlace: 0.18,
+  }, 'LaserDisc ≈ 400 ТВЛ: чёткий лайн, композитный dot crawl и лёгкий плёночный ореол.'],
+  ['Аниме 2000-е · DVD-рип', 'AIR', 'broadcast', {
+    chromaSub: 0.75, chromaSiting: 0.45, lumaRing: 0.32, blurH: 0.35, bleed: 0.18, interlace: 0.12,
+    noise: 0.03, syncPull: 0.0, aberration: 0.2, curvature: 0.0, edgeBlur: 0.0, maskStrength: 0.0, scanline: 0.0, vignette: 0.0,
+    bloom: 0.06, glow: 0.10, warm: 0.0, crush: 0.3,
+  }, 'Мастеринг DVD 2000-х: смещённый 4:2:0 (wrong siting), звон от шарпинга на контурах и лёгкая гребёнка без ЭЛТ-рамки.'],
+];
+
+const PRESETS = {
+  'Аниме с VHS': {
+    mix: 1, aberration: 1.4, curvature: 0.18, scanline: 0.10, scanCount: 240, maskStrength: 0.12, maskType: 1,
+    bloom: 0.18, vignette: 0.28, warm: 0.70, chromaSub: 0.90, chromaShift: 2.6, chromaDrift: 2.0,
+    blurH: 0.90, bleed: 0.50, dropout: 0.34, tracking: 0.26, jitter: 0.26,
+    interlace: 0.50, noise: 0.18, saturation: 0.86, glow: 0.35, crush: 1.10,
+    blackLift: 0.09, contrast: 1.04, gain: 0.96, headSwitch: 0.55, bloomRadius: 1.8, bloomThreshold: 0.52,
+  },
+  'Кинескоп': {
+    mix: 1, aberration: 2.2, curvature: 0.62, edgeBlur: 0.52, scanline: 0.55, scanCount: 300, maskStrength: 0.62, maskType: 1,
+    bloom: 0.34, vignette: 0.72, warm: 0.60, chromaSub: 0.60, chromaShift: 1.2, chromaDrift: 0.80,
+    blurH: 0.70, bleed: 0.30, dropout: 0.10, tracking: 0.12, jitter: 0.08, syncPull: 0.18,
+    interlace: 0.15, noise: 0.10, saturation: 0.95, glow: 0.85, crush: 2.20,
+    blackLift: 0.05, contrast: 1.10, gain: 0.97, headSwitch: 0.10, bloomRadius: 2.4, bloomThreshold: 0.45,
+  },
+  'Затёртая кассета': {
+    mix: 1, aberration: 3, curvature: 0.30, edgeBlur: 0.38, scanline: 0.20, scanCount: 240, maskStrength: 0.20, maskType: 1,
+    bloom: 0.20, vignette: 0.45, warm: 0.80, chromaSub: 1.00, chromaShift: 4.2, chromaDrift: 3.4,
+    blurH: 1.20, bleed: 0.70, dropout: 0.62, tracking: 0.55, jitter: 0.42, syncPull: 0.45, signalLoss: 0.08,
+    interlace: 0.60, noise: 0.30, saturation: 0.72, glow: 0.40, crush: 1.40, gain: 0.88,
+    blackLift: 0.12, contrast: 1.02, headSwitch: 0.85, bloomRadius: 1.6, bloomThreshold: 0.60,
+  },
+  'Чистый VHS': {
+    mix: 1, aberration: 0.8, curvature: 0.0, scanline: 0.0, maskStrength: 0.0, bloom: 0.08, vignette: 0.08,
+    warm: 0.40, chromaSub: 0.80, chromaShift: 1.8, chromaDrift: 1.2,
+    blurH: 0.80, bleed: 0.35, dropout: 0.10, tracking: 0.06, jitter: 0.05, interlace: 0.50,
+    noise: 0.12, saturation: 0.90, glow: 0.15, crush: 0.70, blackLift: 0.08,
+    contrast: 1.03, gain: 0.98, headSwitch: 0.35, bloomRadius: 1.4, bloomThreshold: 0.55,
+  },
+  'Домашнее видео': {
+    mix: 1, aberration: 1.2, curvature: 0.22, scanline: 0.14, scanCount: 260, maskStrength: 0.16, maskType: 1,
+    bloom: 0.22, vignette: 0.34, warm: 0.88, chromaSub: 0.72, chromaShift: 1.6, chromaDrift: 1.4,
+    blurH: 1.10, bleed: 0.42, dropout: 0.18, tracking: 0.14, jitter: 0.14,
+    interlace: 0.45, noise: 0.20, saturation: 0.92, glow: 0.30, crush: 0.95,
+    blackLift: 0.14, contrast: 0.98, gain: 0.94, headSwitch: 0.40, bloomRadius: 1.6, bloomThreshold: 0.60,
+  },
+  'Ночная запись': {
+    mix: 1, aberration: 2.6, curvature: 0.26, scanline: 0.26, scanCount: 280, maskStrength: 0.26, maskType: 1,
+    bloom: 0.42, vignette: 0.78, warm: 0.35, chromaSub: 1.00, chromaShift: 3.4, chromaDrift: 3.0,
+    blurH: 1.30, bleed: 0.62, dropout: 0.40, tracking: 0.34, jitter: 0.30,
+    interlace: 0.55, noise: 0.42, saturation: 0.70, glow: 0.70, crush: 2.60,
+    blackLift: 0.18, contrast: 0.94, gain: 0.82, headSwitch: 0.72, bloomRadius: 2.2, bloomThreshold: 0.38,
+  },
+  'Пиратская копия': {
+    mix: 1, aberration: 3.6, curvature: 0.24, edgeBlur: 0.42, scanline: 0.18, scanCount: 220, maskStrength: 0.14, maskType: 1,
+    bloom: 0.16, vignette: 0.40, warm: 0.72, chromaSub: 1.00, chromaShift: 5.0, chromaDrift: 4.0,
+    blurH: 1.60, bleed: 0.85, dropout: 0.70, tracking: 0.46, jitter: 0.38, syncPull: 0.52, signalLoss: 0.10,
+    interlace: 0.65, noise: 0.34, saturation: 0.62, glow: 0.25, crush: 1.20,
+    blackLift: 0.16, contrast: 0.92, gain: 0.90, headSwitch: 0.80, bloomRadius: 1.4, bloomThreshold: 0.66,
+  },
+  'Студийная копия': {
+    mix: 1, aberration: 0.3, curvature: 0.04, scanline: 0.03, scanCount: 320, maskStrength: 0.05, maskType: 0,
+    bloom: 0.10, vignette: 0.10, warm: 0.25, chromaSub: 0.45, chromaShift: 0.8, chromaDrift: 0.4,
+    blurH: 0.55, bleed: 0.20, dropout: 0.04, tracking: 0.03, jitter: 0.04,
+    interlace: 0.30, noise: 0.06, saturation: 0.96, glow: 0.12, crush: 0.40,
+    blackLift: 0.04, contrast: 1.05, gain: 1.0, headSwitch: 0.10, bloomRadius: 1.2, bloomThreshold: 0.68,
+  },
+  'Аниме-фильм 80-х': {
+    mix: 1, aberration: 1, curvature: 0.10, edgeBlur: 0.24, scanline: 0.06, scanCount: 240, maskStrength: 0.08, maskType: 0,
+    bloom: 0.28, vignette: 0.30, warm: 0.78, chromaSub: 0.55, chromaShift: 1.4, chromaDrift: 0.9,
+    blurH: 0.85, bleed: 0.34, dropout: 0.10, tracking: 0.08, jitter: 0.08, syncPull: 0.12, filmDamage: 0.35,
+    interlace: 0.35, noise: 0.14, saturation: 0.78, glow: 0.55, crush: 1.30,
+    blackLift: 0.10, contrast: 1.02, gain: 0.95, headSwitch: 0.20, bloomRadius: 2.6, bloomThreshold: 0.42,
+  },
+  'Телевещание': {
+    mix: 1, aberration: 1.8, curvature: 0.34, edgeBlur: 0.26, scanline: 0.48, scanCount: 340, maskStrength: 0.50, maskType: 2,
+    bloom: 0.26, vignette: 0.52, warm: 0.45, chromaSub: 0.40, chromaShift: 0.7, chromaDrift: 0.3,
+    blurH: 0.45, bleed: 0.18, dropout: 0.03, tracking: 0.05, jitter: 0.03, syncPull: 0.14,
+    interlace: 0.25, noise: 0.08, saturation: 1.08, glow: 0.60, crush: 1.60,
+    blackLift: 0.03, contrast: 1.18, gain: 1.0, headSwitch: 0.06, bloomRadius: 1.8, bloomThreshold: 0.50,
+  },
+  'Сломанный трекинг': {
+    mix: 1, aberration: 3.2, curvature: 0.28, edgeBlur: 0.35, scanline: 0.22, scanCount: 240, maskStrength: 0.20, maskType: 1,
+    bloom: 0.24, vignette: 0.50, warm: 0.66, chromaSub: 0.95, chromaShift: 4.6, chromaDrift: 3.6,
+    blurH: 1.15, bleed: 0.75, dropout: 0.85, tracking: 0.95, jitter: 0.80, syncPull: 0.72, signalLoss: 0.25,
+    interlace: 0.70, noise: 0.36, saturation: 0.74, glow: 0.35, crush: 1.30,
+    blackLift: 0.15, contrast: 1.0, gain: 0.92, headSwitch: 1.0, bloomRadius: 1.5, bloomThreshold: 0.58,
+  },
+  'Без обработки': { mix: 0, aberration: 0 },
+};
+
+/* Реальные режимы идут первыми в списке; подсказки показывают исходные ТВЛ */
+const PRESET_INFO = {};
+const PRESET_GROUPS = { real: [], anime: [], art: [] };
+{
+  const art = Object.assign({}, PRESETS);
+  for (const k of Object.keys(PRESETS)) delete PRESETS[k];
+  for (const [name, sig, disp] of REAL_NAMES) {
+    PRESETS[name] = realPreset(sig, disp);
+    PRESET_GROUPS.real.push(name);
+    const s = SIGNAL[sig];
+    PRESET_INFO[name] = 'Яркость ≈ ' + s.tvl + ' ТВЛ, цветность ≈ ' + s.ctvl + ' ТВЛ; ' +
+      (disp === 'consumer' ? 'бытовой ЭЛТ (теневая маска)' : 'вещательный монитор (апертурная решётка)') +
+      '. Число линий — по стандарту NTSC/PAL.';
+  }
+  for (const [name, sig, disp, over, info] of ANIME) {
+    PRESETS[name] = Object.assign(realPreset(sig, disp), over);
+    PRESET_GROUPS.anime.push(name);
+    PRESET_INFO[name] = info;
+  }
+  for (const k of Object.keys(art)) { PRESETS[k] = art[k]; PRESET_GROUPS.art.push(k); }
+}
+
+function compile(gl, type, src, label) {
+  const sh = gl.createShader(type);
+  gl.shaderSource(sh, src);
+  gl.compileShader(sh);
+  if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+    const log = gl.getShaderInfoLog(sh) || '';
+    gl.deleteShader(sh);
+    throw new Error(label + ': ' + log);
+  }
+  return sh;
+}
+
+function link(gl, vs, fs, label) {
+  const p = gl.createProgram();
+  gl.attachShader(p, vs);
+  gl.attachShader(p, fs);
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(label + ': ' + (gl.getProgramInfoLog(p) || ''));
+  return p;
+}
+
+function loadImage(src) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('Не удалось загрузить изображение: ' + src));
+    img.src = src;
+  });
+}
+
+class VhsCrt {
+  constructor(canvas, shaders) {
+    const S = shaders || (typeof SHADERS !== 'undefined' ? SHADERS : null);
+    if (!S) throw new Error('Шейдеры не переданы');
+
+    const gl = canvas.getContext('webgl2', {
+      antialias: false, alpha: false, depth: false,
+      preserveDrawingBuffer: true, powerPreference: 'high-performance',
+    });
+    if (!gl) throw new Error('WebGL2 недоступен в этом браузере');
+    this.gl = gl;
+    this.canvas = canvas;
+
+    const vs = compile(gl, gl.VERTEX_SHADER, S.vert, 'vertex');
+    this.progs = {
+      ntscEnc: link(gl, vs, compile(gl, gl.FRAGMENT_SHADER, S.ntscEnc, 'ntsc_encode'), 'ntsc_encode'),
+      ntscDec: link(gl, vs, compile(gl, gl.FRAGMENT_SHADER, S.ntscDec, 'ntsc_decode'), 'ntsc_decode'),
+      pre: link(gl, vs, compile(gl, gl.FRAGMENT_SHADER, S.pre, 'bloom_pre'), 'bloom_pre'),
+      blur: link(gl, vs, compile(gl, gl.FRAGMENT_SHADER, S.blur, 'bloom_blur'), 'bloom_blur'),
+      comp: link(gl, vs, compile(gl, gl.FRAGMENT_SHADER, S.composite, 'composite'), 'composite'),
+    };
+
+    /* Полноэкранный треугольник: 3 вершины в клиповых координатах.
+       Атрибут вместо gl_VertexID — так шейдер понимает и naga. */
+    this.quadBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.quadBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+    this.vao = gl.createVertexArray();
+    gl.bindVertexArray(this.vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.quadBuf);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.bindVertexArray(null);
+
+    const ubo = gl.createBuffer();
+    gl.bindBuffer(gl.UNIFORM_BUFFER, ubo);
+    gl.bufferData(gl.UNIFORM_BUFFER, UBO_FLOATS * 4, gl.DYNAMIC_DRAW);
+    gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, ubo);
+    for (const p of Object.values(this.progs)) {
+      gl.uniformBlockBinding(p, gl.getUniformBlockIndex(p, 'Params'), 0);
+    }
+    this.ubo = ubo;
+    this.data = new Float32Array(UBO_FLOATS);
+
+    /* Локации семплеров ищутся один раз: getUniformLocation в кадре — лишний
+       синхронный вызов драйвера. */
+    this.loc = {
+      ntscEnc: gl.getUniformLocation(this.progs.ntscEnc, 'u_src'),
+      ntscDecSrc: gl.getUniformLocation(this.progs.ntscDec, 'u_src'),
+      ntscDecOrig: gl.getUniformLocation(this.progs.ntscDec, 'u_orig'),
+      pre: gl.getUniformLocation(this.progs.pre, 'u_src'),
+      blur: gl.getUniformLocation(this.progs.blur, 'u_src'),
+      compSrc: gl.getUniformLocation(this.progs.comp, 'u_src'),
+      compBloom: gl.getUniformLocation(this.progs.comp, 'u_bloom'),
+      compOrig: gl.getUniformLocation(this.progs.comp, 'u_orig'),
+    };
+
+    this.srcTex = this._texture();
+    this.ntscEncTex = this._texture();
+    this.ntscDecTex = this._texture();
+    this.preTex = this._texture();
+    this.blurTex = this._texture();
+    this.ntscEncFbo = this._fbo(this.ntscEncTex);
+    this.ntscDecFbo = this._fbo(this.ntscDecTex);
+    this.preFbo = this._fbo(this.preTex);
+    this.blurFbo = this._fbo(this.blurTex);
+
+    this.size = { w: 2, h: 2 };
+    this.half = { w: 2, h: 2 };
+    this.params = Object.assign({}, DEFAULTS);
+    this.loaded = false;
+  }
+
+  _texture() {
+    const gl = this.gl;
+    const t = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]));
+    return t;
+  }
+
+  _fbo(tex) {
+    const gl = this.gl;
+    const f = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    return f;
+  }
+
+  _alloc(tex, w, h) {
+    const gl = this.gl;
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  }
+
+  setImage(source, maxSide) {
+    const gl = this.gl;
+    const w0 = source.width || source.naturalWidth;
+    const h0 = source.height || source.naturalHeight;
+    let w = w0, h = h0;
+    const cap = maxSide || 4096;
+    const k = Math.min(1, cap / Math.max(w, h));
+    w = Math.max(2, Math.round(w * k));
+    h = Math.max(2, Math.round(h * k));
+
+    this.size = { w, h };
+    this.half = { w: Math.max(2, Math.round(w / 2)), h: Math.max(2, Math.round(h / 2)) };
+    this.canvas.width = w;
+    this.canvas.height = h;
+
+    gl.bindTexture(gl.TEXTURE_2D, this.srcTex);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, source);
+
+    this._alloc(this.ntscEncTex, w, h);
+    this._alloc(this.ntscDecTex, w, h);
+    this._alloc(this.preTex, this.half.w, this.half.h);
+    this._alloc(this.blurTex, this.half.w, this.half.h);
+    this.loaded = true;
+    return { width: w, height: h };
+  }
+
+  async load(url, maxSide) {
+    const img = await loadImage(url);
+    return this.setImage(img, maxSide);
+  }
+
+  set(name, value) {
+    if (name in this.params) this.params[name] = value;
+  }
+
+  setMany(obj) {
+    Object.assign(this.params, obj);
+  }
+
+  _pack(resW, resH) {
+    const d = this.data;
+    d.fill(0);
+    for (let i = 0; i < PARAM_LAYOUT.length; i++) {
+      const [name, slot, field] = PARAM_LAYOUT[i];
+      d[SLOT_ORDER.indexOf(slot) * 4 + field] = this.params[name] ?? 0;
+    }
+    d[0] = resW;
+    d[1] = resH;
+    return d;
+  }
+
+  _upload() {
+    const gl = this.gl;
+    gl.bindBuffer(gl.UNIFORM_BUFFER, this.ubo);
+    gl.bufferSubData(gl.UNIFORM_BUFFER, 0, this.data);
+  }
+
+  render() {
+    if (!this.loaded) return;
+    const gl = this.gl;
+    const R = SLOT_ORDER.indexOf('rsv0') * 4;
+
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.BLEND);
+    gl.bindVertexArray(this.vao);
+
+    /* 1. NTSC YIQ кодирование */
+    this._pack(this.size.w, this.size.h);
+    this.data[R] = 1 / this.size.w;
+    this.data[R + 1] = 1 / this.size.h;
+    this._upload();
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.ntscEncFbo);
+    gl.viewport(0, 0, this.size.w, this.size.h);
+    gl.useProgram(this.progs.ntscEnc);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.srcTex);
+    gl.uniform1i(this.loc.ntscEnc, 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+    /* 2. NTSC/VHS декодирование и полосовая FIR-фильтрация */
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.ntscDecFbo);
+    gl.useProgram(this.progs.ntscDec);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.ntscEncTex);
+    gl.uniform1i(this.loc.ntscDecSrc, 0);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.srcTex);
+    gl.uniform1i(this.loc.ntscDecOrig, 1);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+    /* 3. Выделение светов для bloom в Linear RGB (полуразрешение) */
+    this._pack(this.half.w, this.half.h);
+    this.data[R] = 1 / this.size.w;
+    this.data[R + 1] = 1 / this.size.h;
+    this._upload();
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.preFbo);
+    gl.viewport(0, 0, this.half.w, this.half.h);
+    gl.useProgram(this.progs.pre);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.ntscDecTex);
+    gl.uniform1i(this.loc.pre, 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+    /* 4. 2D-размытие светов (полуразрешение) */
+    const br = Math.max(this.params.bloomRadius, 0.2);
+    this.data[R] = br / this.half.w;
+    this.data[R + 1] = br / this.half.h;
+    this._upload();
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.blurFbo);
+    gl.useProgram(this.progs.blur);
+    gl.bindTexture(gl.TEXTURE_2D, this.preTex);
+    gl.uniform1i(this.loc.blur, 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+    /* 5. Композитинг ленты и кинескопа (Linear CRT) */
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, this.size.w, this.size.h);
+    this._pack(this.size.w, this.size.h);
+    this._upload();
+
+    gl.useProgram(this.progs.comp);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.ntscDecTex);
+    gl.uniform1i(this.loc.compSrc, 0);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.blurTex);
+    gl.uniform1i(this.loc.compBloom, 1);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, this.srcTex);
+    gl.uniform1i(this.loc.compOrig, 2);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
+  toBlob(type, quality) {
+    this.render();
+    return new Promise((resolve) => this.canvas.toBlob(resolve, type || 'image/png', quality));
+  }
+
+  /* R7: освобождает GPU-ресурсы и сам WebGL-контекст (для временных экспортёров). */
+  dispose() {
+    const gl = this.gl;
+    if (!gl || this.disposed) return;
+    this.disposed = true;
+    this.loaded = false;
+    for (const t of [this.srcTex, this.ntscEncTex, this.ntscDecTex, this.preTex, this.blurTex]) gl.deleteTexture(t);
+    for (const f of [this.ntscEncFbo, this.ntscDecFbo, this.preFbo, this.blurFbo]) gl.deleteFramebuffer(f);
+    for (const p of Object.values(this.progs)) gl.deleteProgram(p);
+    gl.deleteBuffer(this.quadBuf);
+    gl.deleteBuffer(this.ubo);
+    gl.deleteVertexArray(this.vao);
+    const ext = gl.getExtension('WEBGL_lose_context');
+    if (ext) ext.loseContext();
+    this.canvas.width = 2;
+    this.canvas.height = 2;
+  }
+}
+
+if (typeof window !== 'undefined') {
+  window.VhsCrt = VhsCrt;
+  window.VHS = { SLOT_ORDER, PARAM_LAYOUT, UBO_FLOATS, DEFAULTS, PRESETS, PRESET_GROUPS, PRESET_INFO, SCAN_LINES };
+}
+
+/* Демо-сцена: рисуем «кадр аниме» в canvas 2D и отдаём как источник */
+(function () {
+  function demo() {
+    const W = 1280, H = 720;
+    const c = document.createElement('canvas');
+    c.width = W; c.height = H;
+    const g = c.getContext('2d');
+
+    /* R8: ГПСЧ mulberry32 с фиксированным зерном — сцена одинакова при каждом вызове */
+    let rs = 0x1a2b3c4d;
+    const rand = () => {
+      rs = (rs + 0x6d2b79f5) | 0;
+      let x = Math.imul(rs ^ (rs >>> 15), 1 | rs);
+      x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x;
+      return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
+    };
+
+    const sky = g.createLinearGradient(0, 0, 0, H * 0.62);
+    sky.addColorStop(0, '#1b2a53');
+    sky.addColorStop(0.45, '#4a5f9e');
+    sky.addColorStop(0.78, '#d98a72');
+    sky.addColorStop(1, '#f2c69a');
+    g.fillStyle = sky;
+    g.fillRect(0, 0, W, H);
+
+    for (let i = 0; i < 140; i++) {
+      const x = rand() * W, y = rand() * H * 0.45;
+      const r = rand() * 1.6 + 0.3;
+      g.fillStyle = `rgba(255,255,245,${0.25 + rand() * 0.6})`;
+      g.beginPath(); g.arc(x, y, r, 0, 6.284); g.fill();
+    }
+
+    const sunY = H * 0.58;
+    const glow = g.createRadialGradient(W * 0.68, sunY, 10, W * 0.68, sunY, 340);
+    glow.addColorStop(0, 'rgba(255,236,180,.95)');
+    glow.addColorStop(0.25, 'rgba(255,190,120,.55)');
+    glow.addColorStop(1, 'rgba(255,150,90,0)');
+    g.fillStyle = glow; g.fillRect(0, 0, W, H);
+    g.fillStyle = '#fff4d6';
+    g.beginPath(); g.arc(W * 0.68, sunY, 74, 0, 6.284); g.fill();
+
+    function cloud(cx, cy, s, a) {
+      g.fillStyle = `rgba(255,225,225,${a})`;
+      for (let i = 0; i < 7; i++) {
+        const ox = (rand() - 0.5) * 240 * s;
+        const oy = (rand() - 0.5) * 40 * s;
+        g.beginPath();
+        g.ellipse(cx + ox, cy + oy, (50 + rand() * 60) * s, (16 + rand() * 16) * s, 0, 0, 6.284);
+        g.fill();
+      }
+    }
+    cloud(W * 0.25, H * 0.22, 1.4, 0.18);
+    cloud(W * 0.72, H * 0.33, 1.1, 0.14);
+    cloud(W * 0.45, H * 0.14, 0.8, 0.10);
+
+    function mountain(baseY, amp, color, seed) {
+      g.fillStyle = color;
+      g.beginPath();
+      g.moveTo(0, H);
+      g.lineTo(0, baseY);
+      let rnd = seed;
+      for (let x = 0; x <= W; x += 16) {
+        rnd = (rnd * 9301 + 49297) % 233280;
+        g.lineTo(x, baseY - Math.abs(Math.sin(x * 0.004 + rnd * 0.0006)) * amp);
+      }
+      g.lineTo(W, H);
+      g.closePath(); g.fill();
+    }
+    mountain(H * 0.72, 120, '#3b3a5c', 12345);
+    mountain(H * 0.80, 90, '#2a2942', 54321);
+
+    const sea = g.createLinearGradient(0, H * 0.78, 0, H);
+    sea.addColorStop(0, '#5c3b58');
+    sea.addColorStop(1, '#20182b');
+    g.fillStyle = sea;
+    g.fillRect(0, H * 0.78, W, H * 0.22);
+    for (let i = 0; i < 60; i++) {
+      const y = H * 0.79 + rand() * H * 0.2;
+      const w = 20 + rand() * 120;
+      g.fillStyle = `rgba(255,200,150,${0.05 + rand() * 0.14})`;
+      g.fillRect(W * 0.68 - w / 2 + (rand() - 0.5) * 260, y, w, 2);
+    }
+
+    /* силуэт персонажа крупным планом (профиль) */
+    const px = W * 0.28, py = H * 0.5;
+    g.save();
+    g.translate(px, py);
+    g.fillStyle = '#161324';
+    g.beginPath();
+    g.moveTo(-40, 220);
+    g.bezierCurveTo(-90, 90, -70, 10, -10, -30);
+    g.bezierCurveTo(-30, -80, 10, -120, 60, -110);
+    g.bezierCurveTo(110, -100, 120, -40, 96, 0);
+    g.bezierCurveTo(150, 30, 160, 120, 120, 220);
+    g.closePath();
+    g.fill();
+    g.restore();
+
+    g.fillStyle = '#0f0c1a';
+    g.beginPath();
+    g.moveTo(W * 0.15, H);
+    g.bezierCurveTo(W * 0.17, H * 0.78, W * 0.20, H * 0.62, W * 0.30, H * 0.60);
+    g.bezierCurveTo(W * 0.40, H * 0.62, W * 0.40, H * 0.86, W * 0.46, H);
+    g.closePath();
+    g.fill();
+
+    g.fillStyle = 'rgba(255,255,255,.85)';
+    g.font = 'bold 34px Segoe UI, sans-serif';
+    g.fillText('EPISODE 07', W * 0.055, H * 0.12);
+    g.fillStyle = 'rgba(255,220,180,.75)';
+    g.font = '20px Segoe UI, sans-serif';
+    g.fillText('кассета № 3 · запись 1996', W * 0.056, H * 0.165);
+
+    g.fillStyle = 'rgba(255,255,255,.92)';
+    g.font = 'italic 28px Georgia, serif';
+    g.textAlign = 'right';
+    g.fillText('«ещё пять минут…»', W * 0.95, H * 0.93);
+    g.textAlign = 'left';
+
+    return c;
+  }
+  window.__demoFrame = demo;
+})();
+
+/* Интерфейс прототипа: загрузка, пресеты, слайдеры по стадиям, экспорт PNG */
+(function () {
+  const $ = (s) => document.querySelector(s);
+  const err = $('#err');
+  const imeta = $('#imeta');
+  const canvas = $('#view');
+  const empty = $('#empty');
+
+  let app;
+  try {
+    app = new VhsCrt(canvas);
+  } catch (e) {
+    err.textContent = String(e.message || e);
+    return;
+  }
+
+  const P = app.params;
+  let animating = false;
+  let raf = 0;
+
+  const CONTROLS = {
+    common: [
+      ['mix', 'Интенсивность', 0, 1, 0.01],
+      ['seed', 'Зонд шума', 0, 99999, 1],
+    ],
+    color: [
+      ['chromaSub', 'Разрежение цвета (4:2:0)', 0, 1, 0.01],
+      ['chromaSiting', 'Сдвиг 4:2:0 (ошибка DVD)', 0, 1, 0.01],
+      ['chromaVert', 'Вертикальное сглаживание цвета', 0, 1, 0.01],
+      ['chromaShift', 'Хрома-сдвиг', 0, 8, 0.1],
+      ['aberration', 'Аберрация RGB', 0, 8, 0.1],
+      ['chromaDrift', 'Дрейф хромы', 0, 6, 0.05],
+      ['saturation', 'Насыщенность', 0, 1.5, 0.01],
+      ['blackLift', 'Подъём чёрного', 0, 0.3, 0.005],
+      ['shadowTint', 'Тон теней: − холод · + тепло', -1, 1, 0.01],
+      ['contrast', 'Контраст', 0.6, 1.6, 0.01],
+      ['gain', 'Яркость', 0.6, 1.2, 0.01],
+    ],
+    tape: [
+      ['dropout', 'Дропауты', 0, 1, 0.01],
+      ['signalLoss', 'Обрыв сигнала (ТВ-снег)', 0, 1, 0.01],
+      ['noise', 'Зерно / шум', 0, 0.8, 0.01],
+      ['lumaRing', 'Звон по яркости', 0, 1, 0.01],
+      ['blurH', 'Горизонтальный смаз', 0, 2.5, 0.05],
+      ['bleed', 'Растекание цвета', 0, 1, 0.01],
+      ['tracking', 'Трекинг-полоса', 0, 1, 0.01],
+      ['jitter', 'Дрожание строк', 0, 1, 0.01],
+      ['syncPull', 'Изгиб строк от яркости (синхро)', 0, 1, 0.01],
+      ['interlace', 'Чересстрочность', 0, 1, 0.01],
+      ['headSwitch', 'Шум головки (низ кадра)', 0, 1, 0.01],
+      ['dotCrawl', 'Dot crawl / радуга (NTSC)', 0, 1, 0.01],
+      ['ghostEcho', 'Эхо сигнала (ТВ)', 0, 1, 0.01],
+      ['filmGrain', 'Плёночное зерно', 0, 1, 0.01],
+      ['filmDamage', 'Дефекты 16мм (царапины, пыль, вспышки)', 0, 1, 0.01],
+    ],
+    crt: [
+      ['curvature', 'Кривизна кинескопа', 0, 1.2, 0.01],
+      ['edgeBlur', 'Расфокус краёв ЭЛТ / мягкость', 0, 1, 0.01],
+      ['scanline', 'Строчная развёртка', 0, 1, 0.01],
+      ['scanCount', 'Линий на кадр', 60, 720, 1],
+      ['maskStrength', 'Апертурная маска', 0, 1, 0.01],
+      ['maskType', 'Тип маски (0 решётка · 1 теневая · 2 щелевая)', 0, 2, 1],
+    ],
+    glow: [
+      ['bloom', 'Свечение (bloom)', 0, 1, 0.01],
+      ['bloomThreshold', 'Порог свечения', 0.1, 1, 0.01],
+      ['bloomRadius', 'Радиус свечения', 0.3, 5, 0.05],
+      ['glow', 'Ореол люминофора', 0, 2, 0.01],
+      ['halation', 'Плёночный ореол (halation)', 0, 1, 0.01],
+      ['vignette', 'Виньетка', 0, 1.5, 0.01],
+      ['warm', 'Тон: − холодный · + тёплый', -1, 1, 0.01],
+      ['crush', 'Сжатие светов', 0, 4, 0.05],
+    ],
+  };
+
+  const fmt = (v, step) => (step >= 1 ? String(Math.round(v)) : v.toFixed(step < 0.01 ? 3 : 2));
+
+  function makeSlider(host, name, label, min, max, step) {
+    const wrap = document.createElement('div');
+    wrap.className = 'slider';
+    const row = document.createElement('div');
+    row.className = 'lbl';
+    const l = document.createElement('span');
+    l.textContent = label;
+    const v = document.createElement('span');
+    v.textContent = fmt(P[name], step);
+    row.append(l, v);
+    const inp = document.createElement('input');
+    inp.type = 'range';
+    inp.min = min; inp.max = max; inp.step = step;
+    inp.value = P[name];
+    inp.setAttribute('aria-label', label);
+    inp.addEventListener('input', () => {
+      if (name === 'mix' && comparing) {
+        comparing = false;
+        cmpBtn.classList.remove('active');
+        cmpBtn.textContent = 'Сравнить: до';
+      }
+      P[name] = parseFloat(inp.value);
+      v.textContent = fmt(P[name], step);
+      schedule();
+    });
+    wrap.dataset.param = name;
+    wrap.append(row, inp);
+    host.append(wrap);
+  }
+
+  rows(CONTROLS.common, '#s-common');
+  rows(CONTROLS.color, '#s-color');
+  rows(CONTROLS.tape, '#s-tape');
+  rows(CONTROLS.crt, '#s-crt');
+  rows(CONTROLS.glow, '#s-glow');
+
+  function rows(list, sel) {
+    const host = $(sel);
+    for (const [name, label, min, max, step] of list) makeSlider(host, name, label, min, max, step);
+  }
+
+  function syncSliders() {
+    document.querySelectorAll('.slider').forEach((el) => {
+      const name = el.dataset.param;
+      const inp = el.querySelector('input');
+      inp.value = P[name];
+      el.querySelector('.lbl span:last-child').textContent =
+        fmt(P[name], parseFloat(inp.step));
+    });
+    syncCs();
+  }
+
+  /* Переключатель BT.601 / BT.709 (g_ctrl.z) */
+  const csBtn = $('#cs');
+  function syncCs() {
+    const on = P.colorSpace >= 0.5;
+    csBtn.textContent = 'Цвет: ' + (on ? 'BT.709' : 'BT.601');
+    csBtn.classList.toggle('active', on);
+  }
+  csBtn.addEventListener('click', () => {
+    P.colorSpace = P.colorSpace >= 0.5 ? 0 : 1;
+    syncCs();
+    schedule();
+  });
+
+  const presetBox = $('#presets');
+  const GROUP_TITLES = { real: 'Реальные режимы (по ТВЛ и стандарту)', anime: 'Старое аниме (плёнка + композит)', art: 'Художественные' };
+  for (const group of ['real', 'anime', 'art']) {
+    const h = document.createElement('div');
+    h.className = 'sub';
+    h.textContent = GROUP_TITLES[group];
+    presetBox.append(h);
+    for (const name of PRESET_GROUPS[group]) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = name;
+      if (PRESET_INFO[name]) b.title = PRESET_INFO[name];
+      b.addEventListener('click', () => {
+        applyPreset(name);
+        presetBox.querySelectorAll('button').forEach((x) => x.classList.toggle('active', x === b));
+      });
+      presetBox.append(b);
+    }
+  }
+
+  /* Стандарт развёртки: число видимых линий в поле (NTSC 240, PAL 288) */
+  let std = 'NTSC';
+  const stdBtn = $('#std');
+  function syncStd() {
+    stdBtn.textContent = 'Стандарт: ' + std + ' (' + SCAN_LINES[std] + ' линий)';
+    stdBtn.classList.toggle('active', std === 'PAL');
+  }
+  stdBtn.addEventListener('click', () => {
+    std = std === 'NTSC' ? 'PAL' : 'NTSC';
+    P.scanCount = SCAN_LINES[std];
+    syncStd();
+    syncSliders();
+    schedule();
+  });
+
+  /* Переключатель «До / После» (оригинал без сброса параметров) */
+  let comparing = false;
+  let savedMix = P.mix;
+  const cmpBtn = $('#compare');
+  function setCompare(on) {
+    if (on === comparing) return;
+    comparing = on;
+    if (on) {
+      savedMix = P.mix;
+      P.mix = 0;
+    } else {
+      P.mix = savedMix;
+    }
+    cmpBtn.classList.toggle('active', comparing);
+    cmpBtn.textContent = comparing ? 'Показан оригинал' : 'Сравнить: до';
+    app.render();
+  }
+  cmpBtn.addEventListener('click', () => setCompare(!comparing));
+  document.addEventListener('keydown', (e) => {
+    const el = document.activeElement;
+    const busy = el && (el.tagName === 'BUTTON' || el.tagName === 'TEXTAREA' || el.tagName === 'SUMMARY' || (el.tagName === 'INPUT' && el.type !== 'range'));
+    if (e.code === 'Space' && !e.repeat && !busy) {
+      e.preventDefault();
+      setCompare(true);
+    }
+  });
+  document.addEventListener('keyup', (e) => {
+    if (e.code === 'Space' && comparing) setCompare(false);
+  });
+
+  function applyPreset(name) {
+    if (comparing) setCompare(false);
+    const seed = P.seed;
+    const cs = P.colorSpace;
+    const savedTime = P.time;
+    Object.assign(P, DEFAULTS);
+    Object.assign(P, PRESETS[name]);
+    if (PRESET_GROUPS.real.includes(name) || PRESET_GROUPS.anime.includes(name)) P.scanCount = SCAN_LINES[std]; /* реальные режимы следуют стандарту */
+    P.seed = seed; /* смена пресета не должна менять рисунок шума */
+    P.colorSpace = cs; /* и выбранное цветовое пространство (R2) */
+    P.time = savedTime; /* сохраняем остановленный момент анимации */
+    syncSliders();
+    schedule();
+  }
+
+  let pending = 0;
+  function schedule() {
+    if (animating) return;
+    if (pending) return;
+    pending = requestAnimationFrame(() => {
+      pending = 0;
+      app.render();
+    });
+  }
+
+  function showImage() {
+    empty.classList.remove('show');
+    imeta.textContent = app.size.w + ' × ' + app.size.h + ' px';
+    /* R10: первый кадр — синхронно (rAF не срабатывает в скрытой вкладке) */
+    if (pending) { cancelAnimationFrame(pending); pending = 0; }
+    app.render();
+  }
+
+  let currentSource = null;
+  let exporter = null;
+
+  function loadSource(source) {
+    try {
+      err.textContent = '';
+      currentSource = source;
+      app.setImage(source, 1920);
+      showImage();
+    } catch (e) {
+      err.textContent = String(e.message || e);
+    }
+  }
+
+  $('#pick').addEventListener('click', () => $('#file').click());
+  $('#file').addEventListener('change', (e) => {
+    const f = e.target.files && e.target.files[0];
+    e.target.value = ''; /* R6: повторный выбор того же файла снова даёт change */
+    if (f) loadFile(f);
+  });
+
+  function loadFile(file) {
+    err.textContent = '';
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => { loadSource(img); URL.revokeObjectURL(url); };
+    img.onerror = () => { err.textContent = 'Не удалось прочитать файл как изображение'; URL.revokeObjectURL(url); };
+    img.src = url;
+  }
+
+  $('#demo').addEventListener('click', () => loadSource(window.__demoFrame()));
+  $('#reset').addEventListener('click', () => {
+    if (comparing) setCompare(false);
+    if (animating) {
+      animating = false;
+      cancelAnimationFrame(raf);
+      $('#anim').classList.remove('active');
+    }
+    Object.assign(P, DEFAULTS);
+    P.time = 0;
+    $('#anim').textContent = 'Анимация: выкл';
+    presetBox.querySelectorAll('button').forEach((x) => x.classList.remove('active'));
+    std = 'NTSC';
+    syncStd();
+    syncSliders();
+    schedule();
+  });
+  $('#seed').addEventListener('click', () => {
+    P.seed = Math.floor(Math.random() * 90000) + 1;
+    syncSliders();
+    schedule();
+  });
+
+  $('#anim').addEventListener('click', (e) => {
+    animating = !animating;
+    e.target.classList.toggle('active', animating);
+    if (animating) {
+      e.target.textContent = 'Анимация: вкл';
+      const baseTime = P.time;
+      const t0 = performance.now();
+      const loop = (t) => {
+        if (!animating) return;
+        P.time = baseTime + (t - t0) / 1000;
+        app.render();
+        raf = requestAnimationFrame(loop);
+      };
+      raf = requestAnimationFrame(loop);
+    } else {
+      cancelAnimationFrame(raf);
+      e.target.textContent = P.time > 0.001 ? 'Анимация: пауза' : 'Анимация: выкл';
+      app.render();
+    }
+  });
+
+  /* Экспорт идёт в полном разрешении исходника (до 4096 px), а не в размере
+     превью: превью рендерится в 1920 для отзывчивости. */
+  async function renderFull() {
+    if (!currentSource) return app.toBlob('image/png');
+    const w0 = currentSource.width || currentSource.naturalWidth;
+    const h0 = currentSource.height || currentSource.naturalHeight;
+    const cap = Math.min(4096, Math.max(w0, h0));
+    const same = app.size.w >= Math.min(w0, cap) * 0.999;
+    if (same || typeof VhsCrt !== 'function') return app.toBlob('image/png');
+
+    if (!exporter) {
+      const off = document.createElement('canvas');
+      off.width = 2;
+      off.height = 2;
+      exporter = new VhsCrt(off);
+    }
+    try {
+      exporter.setImage(currentSource, 4096);
+      Object.assign(exporter.params, P);
+      return await exporter.toBlob('image/png');
+    } finally {
+      /* R7: контекст не копится между экспортами */
+      exporter.dispose();
+      exporter = null;
+    }
+  }
+
+  $('#export').addEventListener('click', async (e) => {
+    if (!app.loaded) return;
+    if (comparing) setCompare(false);
+    const wasAnimated = animating;
+    if (wasAnimated) $('#anim').click();
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    let blob = null;
+    try {
+      blob = await renderFull();
+    } catch (ex) {
+      err.textContent = 'Экспорт не удался: ' + (ex.message || ex);
+    }
+    btn.disabled = false;
+    if (!blob) {
+      if (wasAnimated) $('#anim').click();
+      err.textContent = err.textContent || 'Экспорт не удался';
+      return;
+    }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'vhs-crt-' + P.seed + '.png';
+    document.body.append(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+    if (wasAnimated) $('#anim').click();
+    btn.textContent = 'PNG ✓';
+    setTimeout(() => { btn.textContent = 'PNG'; }, 1200);
+  });
+
+  const drop = $('#drop');
+  const stage = $('#stage');
+  ['dragenter', 'dragover'].forEach((t) => stage.addEventListener(t, (e) => {
+    e.preventDefault(); drop.classList.add('hot');
+  }));
+  ['dragleave', 'drop'].forEach((t) => stage.addEventListener(t, (e) => {
+    e.preventDefault(); drop.classList.remove('hot');
+  }));
+  stage.addEventListener('drop', (e) => {
+    const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (f && (/^image\//.test(f.type) || /\.(png|jpe?g|webp|gif|bmp|avif)$/i.test(f.name))) loadFile(f);
+  });
+
+  document.addEventListener('paste', (e) => {
+    const items = e.clipboardData && e.clipboardData.items;
+    if (!items) return;
+    for (const it of items) {
+      if (it.type && it.type.startsWith('image/')) {
+        const f = it.getAsFile();
+        if (f) loadFile(f);
+      }
+    }
+  });
+
+  document.querySelector('#presets button')?.click();
+  loadSource(window.__demoFrame());
+  window.__app = app;
+})();
+
+})();
+
+</script>
+</body>
+</html>

@@ -1,0 +1,30 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Build standalone HTML
+        run: node build.cjs
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" vhs-crt.html \
+            --title "VHS / CRT $GITHUB_REF_NAME" \
+            --notes "Автономный HTML-инструмент деградации артов под VHS / 16мм плёнку / ЭЛТ. Скачайте \`vhs-crt.html\` и откройте двойным кликом в браузере (работает полностью оффлайн)."

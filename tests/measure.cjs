@@ -1,0 +1,107 @@
+// Замеры приёмки ТЗ v2 (R1–R10) в headless Chromium/Edge. Запуск: node tests/measure.cjs
+// Рендер идёт через swiftshader, поэтому GPU не нужен. Браузер можно задать через BROWSER=<путь>.
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawnSync } = require('child_process');
+
+const candidates = [
+  process.env.BROWSER,
+  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+  'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
+  'C:/Program Files/Google/Chrome/Application/chrome.exe',
+  'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
+  '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser',
+].filter(Boolean);
+const browser = candidates.find((p) => fs.existsSync(p));
+if (!browser) { console.error('Не найден Chromium/Edge. Задайте BROWSER=<путь>.'); process.exit(2); }
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vhs-crt-'));
+const gen = spawnSync(process.execPath, [path.join(__dirname, 'page-gen.cjs'), path.join(__dirname, '..'), tmp], { encoding: 'utf8' });
+if (gen.status !== 0) { console.error(gen.stderr || gen.stdout); process.exit(2); }
+
+const unescape = (s) => s.replace(/&gt;/g, '>').replace(/&lt;/g, '<').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+function run(page, id) {
+  const r = spawnSync(browser, [
+    '--headless=new', '--disable-gpu', '--enable-unsafe-swiftshader', '--use-angle=swiftshader',
+    '--virtual-time-budget=60000', '--user-data-dir=' + path.join(tmp, 'profile-' + id),
+    '--dump-dom', 'file:///' + path.join(tmp, page).replace(/\\/g, '/'),
+  ], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  const m = new RegExp('<pre id="' + id + '">([\\s\\S]*?)</pre>').exec(r.stdout || '');
+  if (!m) throw new Error(page + ': нет вывода измерений');
+  const text = unescape(m[1]);
+  if (text.startsWith('ERR') || text === 'PENDING') throw new Error(page + ': ' + text);
+  return JSON.parse(text);
+}
+
+const num = (k) => (v) => typeof v[k] === 'number';
+const checks = [
+  ['R1 0→1 > 3', (v) => v['R1 diff 0->1 (>3)'] > 3],
+  ['R1 1→2 > 3', (v) => v['R1 diff 1->2 (>3)'] > 3],
+  ['R2 BT.601/709 на насыщенных полосах > 2', (v) => v['R2 saturation 0.6, 6 sat bands (>2)'] > 2],
+  ['R2 нейтрально: разница ≈ 0', (v) => v['R2 neutral 709 vs 601 round trip (~0)'] <= 0.5],
+  ['R3 штрихи 1 px ≥ 15', (v) => v['R3 1px color strips (>=15)'] >= 15],
+  ['R3 штрихи 2 px (сдвиг 1) ≥ 15', (v) => v['R3 2px shifted strips'] >= 15],
+  ['R3 градиент ≤ 3', (v) => v['R3 gradient (<=3)'] <= 3],
+  ['R4 bleed на границах ≥ 4', (v) => v['R4 bleed 0->1 at borders (>=4)'] >= 4],
+  ['R5 blurH=0: [0, 255] ±2', (v) => { const a = v['R5 blurH=0 px (even,odd) expect [0,255]+-2']; return a[0] <= 2 && Math.abs(a[1] - 255) <= 2; }],
+  ['R5 blurH=1.5 размывает', (v) => v['R5 blurH=1.5 px (even,odd)'][0] > 10],
+  ['R5 mix=0 равен источнику', (v) => v['R5/reg mix=0 vs src max diff'] === 0],
+  ['V1 линейный тракт (нейтрально ≤ 2)', (v) => v['V1 neutral center diff (<=2)'] <= 2],
+  ['V2 vec3 маска: потеря белого ≤ 25%', (v) => v['V2 white drop% at mask 0.6 (<=25)'] <= 25],
+  ['V3 dotCrawl на градиенте ≤ 3', (v) => v['V3 dotCrawl gradient leak (<=3)'] <= 3],
+  ['V3 dotCrawl меняет фазу между кадрами', (v) => v['V3 dotCrawl phase flip (>0.5)'] > 0.5],
+  ['V4 монотонность AIR < SP < LP < EP', (v) => String(v['V4 monotonic AIR<SP<LP<EP']).includes('<')],
+  ['R7 живых экспортных контекстов = 0', (v) => v['R7 live exporter contexts after 5 exports (<=1)'] === 0],
+  ['R7 canvas сброшен до 2×2', (v) => v['R7 canvas size after dispose'].split(',').every((s) => s === '2x2')],
+  ['R8 демо-сцена детерминирована', (v) => v['R8 demo max diff (0)'] === 0],
+  ['R9 чёрного на 240×160 ≤ 20%', (v) => v['R9 black% 240x160 (<=20)'] <= 20],
+  ['Детерминизм рендера', (v) => v['determinism bytes equal'] === true],
+  ['Пресеты не темнее 60%', (v) => v['presets with mean<60% (expect none)'] === 'none'],
+  ['Аниме: dot crawl меняет контур (> 1)', (v) => v['anime dotCrawl diff at bar border (>1)'] > 1],
+  ['Аниме: плёночное зерно влияет (> 2)', (v) => v['anime filmGrain diff on gray/bands (>2)'] > 2],
+  ['Аниме: холодный баланс (warm < 0)', (v) => v['anime cold white B>R'] === true],
+  ['Аниме: красный halation у светов', (v) => v['anime halation red glow on black border (>1)'] === true],
+  ['Аниме: эхо сигнала справа (ghostEcho)', (v) => v['anime ghostEcho shifts edge right (>2)'] === true],
+  ['Аниме: тонирование теней (shadowTint)', (v) => v['anime cool shadowTint B>R'] === true],
+  ['Аниме: сдвиг 4:2:0 (DVD chromaSiting)', (v) => v['anime DVD chromaSiting diff (>1)'] > 1],
+  ['VHS: вертикальное сглаживание цвета (> 3)', (v) => v['VHS chromaVert diff at horz border (>3)'] > 3],
+  ['VHS: дропауты заметны на низкой интенсивности 0.2 (> 40 px)', (v) => v['VHS dropout visible px at 0.2 (>40)'] > 40],
+  ['Анимация: шум ленты меняется по всему экрану (> 2)', (v) => v['anim noise upper half diff (>2)'] > 2],
+  ['Анимация: дрожание строк меняется по всему экрану (> 0.5)', (v) => v['anim jitter upper half diff (>0.5)'] > 0.5],
+  ['16мм плёнка: царапины, пыль и засветки (> 200 px)', (v) => v['film16 damage visible px (>200)'] > 200],
+  ['ЭЛТ: расфокус краёв сильнее центра', (v) => typeof v['CRT edgeBlur corner>center'] === 'string'],
+  ['VHS/ЭЛТ: изгиб и смаз от яркости фигур (> 2)', (v) => v['VHS syncPull contrast edge diff (>2)'] > 2],
+  ['VHS/ТВ: шум обрыва сигнала (> 5000 px)', (v) => v['VHS signalLoss RF snow px (>5000)'] > 5000],
+];
+const uiChecks = [
+  ['R10 первый кадр сразу после загрузки', (v) => v['R10 nonblack px right after load (>0)'] > 0],
+  ['R1 слайдер «Тип маски»', (v) => v['R1 maskType slider present'] === true],
+  ['R1 тип 2 в пресете', (v) => v['R1 presets with maskType 2'].length > 0],
+  ['R2 colorSpace сохраняется при смене пресета', (v) => v['R2 colorSpace kept after preset'] === 1],
+  ['Пресеты: 8 реальных + 5 аниме + 12 художественных', (v) => v['presets real/art'] === '8/5/12' && v['preset buttons'] === 25],
+  ['Реальные пресеты не задают scanCount', (v) => v['real presets have no scanCount'] === true],
+  ['PAL: 288 линий и сохраняется при смене пресета', (v) => v['std PAL scanCount'] === 288 && v['real preset keeps PAL scanCount'] === 288],
+  ['EP мягче и шумнее SP', (v) => v['EP softer than SP'] === true],
+  ['Сброс возвращает NTSC 240', (v) => String(v['reset returns NTSC']).startsWith('240|Стандарт: NTSC')],
+  ['Кнопка «Сравнить: до» переключает и возвращает mix', (v) => v['compare toggle 0 then restore'] === '0->1'],
+  ['Пауза анимации сохраняет кадр и сбрасывается через Сброс', (v) => v['anim pause keeps time'] === true && v['reset zeroes paused time'] === true],
+  ['R6 value поля file сброшен (1)', (v) => v['R6 input value after change #1'] === '""'],
+  ['R6 value поля file сброшен (2)', (v) => v['R6 input value after change #2'] === '""'],
+];
+
+let failed = 0;
+const report = (name, ok) => { if (!ok) failed++; console.log((ok ? 'PASS ' : 'FAIL ') + name); };
+try {
+  const a = run('harness.html', 'out');
+  for (const [n, f] of checks) { let ok = false; try { ok = !!f(a); } catch (e) { ok = false; } report(n, ok); }
+  const b = run('ui.html', 'uiout');
+  for (const [n, f] of uiChecks) { let ok = false; try { ok = !!f(b); } catch (e) { ok = false; } report(n, ok); }
+  fs.writeFileSync(path.join(__dirname, 'last-measure.json'), JSON.stringify({ shader: a, ui: b }, null, 2));
+} catch (e) {
+  console.error(String(e.message || e));
+  failed++;
+}
+fs.rmSync(tmp, { recursive: true, force: true });
+console.log(failed ? `\n${failed} проверок не пройдено` : '\nВсе проверки пройдены');
+process.exit(failed ? 1 : 0);

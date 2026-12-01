@@ -1,0 +1,21 @@
+{
+  "name": "vhs-crt",
+  "version": "0.2.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "description": "VHS / CRT degradation (WebGL2 prototype + wgpu port)",
+  "scripts": {
+    "build": "node build.cjs",
+    "lint:js": "eslint src/app.js src/vhs-crt.js src/demo-scene.js",
+    "lint:html": "html-validate vhs-crt.html src/index.html",
+    "lint": "npm run lint:js && npm run lint:html",
+    "test:measure": "node tests/measure.cjs",
+    "test:rust": "cargo test --manifest-path rust/Cargo.toml",
+    "test": "npm run build && npm run lint && npm run test:measure && npm run test:rust"
+  },
+  "devDependencies": {
+    "eslint": "^9.0.0",
+    "globals": "^15.0.0",
+    "html-validate": "^9.0.0"
+  }
+}
