@@ -119,5 +119,106 @@
 
     return c;
   }
+
+  /* 1-bit манга-демо: скринтоны 45°, чёрные плашки, спидлайны, контур и облачко */
+  function demoManga() {
+    const W = 960, H = 1280;
+    const c = document.createElement('canvas');
+    c.width = W; c.height = H;
+    const g = c.getContext('2d');
+    g.fillStyle = '#fff';
+    g.fillRect(0, 0, W, H);
+
+    /* Рамки двух кадров манги */
+    const drawFrame = (x, y, w, h, fn) => {
+      g.save();
+      g.beginPath(); g.rect(x, y, w, h); g.clip();
+      fn(x, y, w, h);
+      g.restore();
+      g.strokeStyle = '#000'; g.lineWidth = 5;
+      g.strokeRect(x, y, w, h);
+    };
+
+    /* Полутоновый скринтон под 45° */
+    const toneRect = (x, y, w, h, step, rRatio) => {
+      g.fillStyle = '#000';
+      const s2 = step * 0.5;
+      for (let py = y - step; py < y + h + step; py += step) {
+        for (let px = x - step; px < x + w + step; px += step) {
+          g.beginPath(); g.arc(px, py, step * rRatio, 0, 6.284); g.fill();
+          g.beginPath(); g.arc(px + s2, py + s2, step * rRatio, 0, 6.284); g.fill();
+        }
+      }
+    };
+
+    /* Верхний кадр: небо со скринтоном, спидлайны, силуэт и плашка */
+    drawFrame(64, 64, 832, 620, (x, y, w, h) => {
+      toneRect(x, y, w, 240, 8, 0.17);
+      toneRect(x, y + 240, w, 180, 6, 0.25);
+      /* Спидлайны к центру */
+      const cx = x + w * 0.62, cy = y + h * 0.44;
+      g.strokeStyle = '#000';
+      for (let i = 0; i < 96; i++) {
+        const a = (i / 96) * 6.283185;
+        const r0 = 155 + (i % 5) * 18;
+        g.lineWidth = (i % 3 === 0) ? 3.2 : 1.4;
+        g.beginPath();
+        g.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0);
+        g.lineTo(cx + Math.cos(a) * 680, cy + Math.sin(a) * 680);
+        g.stroke();
+      }
+      /* Сплошная чёрная заливка-силуэт (тест pinholes / inkPooling) */
+      g.fillStyle = '#000';
+      g.beginPath();
+      g.moveTo(x + 90, y + h);
+      g.bezierCurveTo(x + 120, y + 360, x + 230, y + 250, x + 310, y + 230);
+      g.bezierCurveTo(x + 390, y + 210, x + 460, y + 310, x + 490, y + h);
+      g.closePath(); g.fill();
+      /* Белое облако диалога с тушевым текстом */
+      g.fillStyle = '#fff'; g.strokeStyle = '#000'; g.lineWidth = 4;
+      g.beginPath(); g.ellipse(x + 670, y + 150, 128, 84, 0, 0, 6.284); g.fill(); g.stroke();
+      g.fillStyle = '#000'; g.font = 'bold 28px Georgia, serif'; g.textAlign = 'center';
+      g.fillText('2400 DPI', x + 670, y + 144);
+      g.font = 'bold 22px Segoe UI, sans-serif';
+      g.fillText('1-bit тест!', x + 670, y + 178);
+    });
+
+    /* Нижний левый кадр: градации скринтонов (для оценки dotGain на 400%) */
+    drawFrame(64, 716, 400, 496, (x, y, w, h) => {
+      toneRect(x, y, w, 120, 10, 0.14);
+      toneRect(x, y + 120, w, 120, 8, 0.22);
+      toneRect(x, y + 240, w, 120, 6, 0.30);
+      g.fillStyle = '#000'; g.fillRect(x, y + 360, w, h - 360);
+      g.fillStyle = '#fff'; g.font = 'bold 22px Consolas, monospace'; g.textAlign = 'left';
+      g.fillText('TONE 60-85 LPI', x + 20, y + 430);
+    });
+
+    /* Нижний правый кадр: тонкая штриховка пером */
+    drawFrame(496, 716, 400, 496, (x, y, w, h) => {
+      g.strokeStyle = '#000';
+      for (let i = 0; i < 60; i++) {
+        g.lineWidth = (i % 4 === 0) ? 2.5 : 1.1;
+        g.beginPath(); g.moveTo(x + i * 9, y); g.lineTo(x + i * 9 - 140, y + h); g.stroke();
+      }
+      g.fillStyle = '#fff'; g.fillRect(x + 50, y + 170, 300, 150);
+      g.strokeStyle = '#000'; g.lineWidth = 4; g.strokeRect(x + 50, y + 170, 300, 150);
+      g.fillStyle = '#000'; g.font = 'bold 26px Consolas, monospace'; g.textAlign = 'center';
+      g.fillText('INK & PAPER', x + 200, y + 240);
+      g.font = '18px Consolas, monospace';
+      g.fillText('600 / 2400 DPI', x + 200, y + 276);
+    });
+
+    /* Жёсткий 1-bit порог (чистые 0 и 255 без полутонов антиалиасинга) */
+    const id = g.getImageData(0, 0, W, H);
+    const d = id.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const v = d[i] < 128 ? 0 : 255;
+      d[i] = v; d[i + 1] = v; d[i + 2] = v; d[i + 3] = 255;
+    }
+    g.putImageData(id, 0, 0);
+    return c;
+  }
+
   window.__demoFrame = demo;
+  window.__demoMangaFrame = demoManga;
 })();

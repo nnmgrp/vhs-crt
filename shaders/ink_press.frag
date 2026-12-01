@@ -1,0 +1,176 @@
+#version 300 es
+precision highp float;
+precision highp int;
+
+layout(std140) uniform PaperParams {
+  vec4 p_time;   // x=w  y=h  z=sim_dpi  w=seed
+  vec4 p_ctrl;   // x=mix  y=one_bit  z=gutter_side  w=color_mode
+  vec4 paper_a;  // x=paper_tone  y=paper_bright  z=fiber_strength  w=fiber_scale
+  vec4 paper_b;  // x=grain_aniso  y=pulp_flecks  z=edge_yellow  w=bump_light
+  vec4 ink_a;    // x=dot_gain  y=feather  z=ink_density  w=ink_lift
+  vec4 ink_b;    // x=pinholes  y=roller_skips  z=ink_pooling  w=ink_halo
+  vec4 plate_a;  // x=plate_misreg  y=show_through  z=back_offset_x  w=back_scale
+  vec4 scan_a;   // x=gutter_shadow  y=gutter_curl  z=skew  w=lamp_vignette
+  vec4 scan_b;   // x=cis_fringe  y=scanner_dust  z=scan_noise  w=contrast
+  vec4 p_rsv0;   // x=step.x  y=step.y  z=has_back_tex  w=unused
+};
+
+uniform sampler2D u_src;
+uniform sampler2D u_paper;
+uniform sampler2D u_back;
+
+in vec2 v_uv;
+layout(location = 0) out vec4 frag_color;
+
+float luma709(vec3 c) {
+  return dot(c, vec3(0.2126, 0.7152, 0.0722));
+}
+
+vec3 sample_src(vec2 q, vec2 texel) {
+  return texture(u_src, clamp(q, texel * 0.5, 1.0 - texel * 0.5)).rgb;
+}
+
+void main() {
+  vec2 res = max(p_time.xy, vec2(1.0));
+  vec2 uv = clamp(v_uv, 0.0, 1.0);
+  vec2 texel = 1.0 / res;
+
+  if (p_ctrl.x <= 0.0001) {
+    vec3 orig = texture(u_src, uv).rgb;
+    frag_color = vec4(orig, 1.0 - luma709(orig));
+    return;
+  }
+
+  float dpi_k = clamp(p_time.z / 600.0, 0.4, 5.0);
+  float fscale = max(0.3, paper_a.w) * dpi_k;
+  float dot_gain = clamp(ink_a.x, 0.0, 1.0);
+  float feather = clamp(ink_a.y, 0.0, 1.0);
+  float ink_dens = clamp(ink_a.z, 0.4, 1.5);
+  float pooling = clamp(ink_b.z, 0.0, 1.0);
+  float misreg = clamp(plate_a.x, 0.0, 6.0);
+  float show_thr = clamp(plate_a.y, 0.0, 1.0);
+  float color_mode = p_ctrl.w;
+
+  vec4 pm = texture(u_paper, uv);
+  float absorb = pm.g;
+  float void_m = pm.b;
+
+  /* Капиллярное смещение границ туши вдоль локального направления волокон бумаги */
+  vec2 p_ink = uv;
+  if (feather > 0.001) {
+    vec2 goff = max(1.0, fscale * 0.8) * texel;
+    float pr = texture(u_paper, clamp(uv + vec2(goff.x, 0.0), texel, 1.0 - texel)).g;
+    float pl = texture(u_paper, clamp(uv - vec2(goff.x, 0.0), texel, 1.0 - texel)).g;
+    float pu = texture(u_paper, clamp(uv + vec2(0.0, goff.y), texel, 1.0 - texel)).g;
+    float pd = texture(u_paper, clamp(uv - vec2(0.0, goff.y), texel, 1.0 - texel)).g;
+    vec2 fgrad = vec2(pr - pl, pu - pd);
+    float fshift = feather * (1.05 + 1.15 * absorb) * min(1.65, max(0.85, fscale));
+    p_ink = clamp(uv + fgrad * fshift * texel * 4.4, texel * 0.5, 1.0 - texel * 0.5);
+  }
+
+  vec3 c0 = sample_src(p_ink, texel);
+  vec3 ink_rgb = c0;
+  float ink_k = 1.0 - luma709(c0);
+
+  /* Физическое растискивание (dot gain) и краевой наплыв пигмента (ink pooling) */
+  if (dot_gain > 0.001 || pooling > 0.001) {
+    float rad = (0.65 + 1.20 * dot_gain) * max(1.0, fscale * 0.85);
+    vec2 od = vec2(rad) * texel;
+    vec2 od7 = od * 0.7071;
+    vec3 cl = sample_src(p_ink - vec2(od.x, 0.0), texel);
+    vec3 cr = sample_src(p_ink + vec2(od.x, 0.0), texel);
+    vec3 cu = sample_src(p_ink - vec2(0.0, od.y), texel);
+    vec3 cd = sample_src(p_ink + vec2(0.0, od.y), texel);
+    vec3 ctl = sample_src(p_ink + vec2(-od7.x, -od7.y), texel);
+    vec3 ctr = sample_src(p_ink + vec2( od7.x, -od7.y), texel);
+    vec3 cbl = sample_src(p_ink + vec2(-od7.x,  od7.y), texel);
+    vec3 cbr = sample_src(p_ink + vec2( od7.x,  od7.y), texel);
+
+    vec3 c_avg = c0 * 0.20 + (cl + cr + cu + cd) * 0.12 + (ctl + ctr + cbl + cbr) * 0.08;
+    vec3 c_min = min(c0, min(min(cl, cr), min(cu, cd)));
+    vec3 c_min2 = min(c_min, min(min(ctl, ctr), min(cbl, cbr)));
+
+    if (dot_gain > 0.001) {
+      /* Белое поле (c_min2 ≈ 1) не темнеет; чёрные штрихи и растр расширяются по впитываемости */
+      vec3 gain_target = mix(c_avg, c_min2, 0.35 + 0.45 * absorb);
+      float g_amt = dot_gain * (0.62 + 0.55 * absorb);
+      ink_rgb = min(ink_rgb, mix(ink_rgb, gain_target, clamp(g_amt, 0.0, 0.96)));
+    }
+
+    if (pooling > 0.001) {
+      /* Сгущение пигмента по внутреннему краю заливки и лёгкое осветление середины */
+      float k_now = 1.0 - luma709(ink_rgb);
+      float k_avg = 1.0 - luma709(c_avg);
+      float edge_ring = clamp((k_now - k_avg) * 2.6, 0.0, 1.0) * smoothstep(0.08, 0.45, k_now);
+      float inner_flat = smoothstep(0.55, 0.96, k_avg) * (1.0 - edge_ring);
+      float mod_k = 1.0 + pooling * (0.28 * edge_ring - 0.14 * inner_flat * (0.4 + 0.6 * pm.r));
+      ink_rgb = clamp(1.0 - (1.0 - ink_rgb) * mod_k, 0.0, 1.0);
+    }
+  }
+
+  /* Режим цветности: 0 = ч/б манга, 1 = цветной офсет/ризограф, 2 = дуотон (ч/б + красный) */
+  if (color_mode < 0.5) {
+    float g_val = luma709(ink_rgb);
+    ink_rgb = vec3(g_val);
+  } else if (color_mode < 1.5) {
+    if (misreg > 0.001) {
+      float ms = misreg * max(1.0, dpi_k * 0.7);
+      float r_ch = sample_src(p_ink + vec2( 0.90,  0.35) * ms * texel, texel).r;
+      float g_ch = sample_src(p_ink + vec2(-0.75,  0.65) * ms * texel, texel).g;
+      float b_ch = sample_src(p_ink + vec2( 0.15, -0.95) * ms * texel, texel).b;
+      ink_rgb = mix(ink_rgb, vec3(r_ch, g_ch, b_ch), 0.78);
+    }
+  } else {
+    /* Дуотон: чёрная пластина + смещённая красная/вермильоновая пластина */
+    float ms = max(misreg, 0.5) * max(1.0, dpi_k * 0.7);
+    vec3 c_spot = sample_src(p_ink + vec2(1.0, 0.55) * ms * texel, texel);
+    float k_base = 1.0 - luma709(ink_rgb);
+    float red_sig = clamp((c_spot.r - 0.5 * (c_spot.g + c_spot.b)) * 1.8 + smoothstep(0.18, 0.65, 1.0 - luma709(c_spot)) * 0.45, 0.0, 1.0);
+    float k_black = smoothstep(0.45, 0.92, k_base) * k_base;
+    vec3 spot_col = mix(vec3(1.0), vec3(0.84, 0.22, 0.14), red_sig * 0.85);
+    ink_rgb = spot_col * (1.0 - k_black * 0.94);
+  }
+
+  /* Насыщенность / плотность туши */
+  vec3 ink_amt = clamp((1.0 - ink_rgb) * ink_dens, 0.0, 1.0);
+
+  /* Потери печати: микропоры pinholes и проплешины валика выбивают краску только там, где она есть */
+  if (void_m > 0.001) {
+    ink_amt *= (1.0 - void_m * 0.88);
+  }
+
+  ink_rgb = clamp(1.0 - ink_amt, 0.0, 1.0);
+  ink_k = clamp(1.0 - luma709(ink_rgb), 0.0, 1.0);
+
+  /* Просвет обратной стороны листа (show-through) */
+  if (show_thr > 0.001) {
+    float bsc = max(plate_a.w, 0.5);
+    vec2 buv = vec2(1.0 - uv.x + plate_a.z, (uv.y - 0.5) / bsc + 0.5);
+    if (buv.x >= 0.0 && buv.x <= 1.0 && buv.y >= 0.0 && buv.y <= 1.0) {
+      vec2 bo = vec2(2.2 * max(1.0, dpi_k * 0.75)) * texel;
+      vec3 b0;
+      if (p_rsv0.z > 0.5) {
+        b0 = (
+          texture(u_back, clamp(buv, texel, 1.0 - texel)).rgb * 0.40 +
+          texture(u_back, clamp(buv + vec2(bo.x, 0.0), texel, 1.0 - texel)).rgb * 0.15 +
+          texture(u_back, clamp(buv - vec2(bo.x, 0.0), texel, 1.0 - texel)).rgb * 0.15 +
+          texture(u_back, clamp(buv + vec2(0.0, bo.y), texel, 1.0 - texel)).rgb * 0.15 +
+          texture(u_back, clamp(buv - vec2(0.0, bo.y), texel, 1.0 - texel)).rgb * 0.15
+        );
+      } else {
+        b0 = (
+          sample_src(buv, texel) * 0.40 +
+          sample_src(buv + vec2(bo.x, 0.0), texel) * 0.15 +
+          sample_src(buv - vec2(bo.x, 0.0), texel) * 0.15 +
+          sample_src(buv + vec2(0.0, bo.y), texel) * 0.15 +
+          sample_src(buv - vec2(0.0, bo.y), texel) * 0.15
+        );
+      }
+      float back_k = clamp(1.0 - luma709(b0), 0.0, 1.0);
+      float bleed_vis = back_k * show_thr * 0.125 * (1.0 - ink_k * 0.85);
+      ink_rgb *= (1.0 - bleed_vis);
+    }
+  }
+
+  frag_color = vec4(clamp(ink_rgb, 0.0, 1.0), ink_k);
+}

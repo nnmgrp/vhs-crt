@@ -8,6 +8,7 @@ const esc = (s) => s.replace(/\\/g, '\\\\').replace(/`/g, '\\`').replace(/\$\{/g
 const sh = {
   vert: 'fullscreen.vert', ntscEnc: 'ntsc_encode.frag', ntscDec: 'ntsc_decode.frag',
   pre: 'bloom_pre.frag', blur: 'bloom_blur.frag', composite: 'composite.frag',
+  paperField: 'paper_field.frag', inkPress: 'ink_press.frag', scanBlur: 'scan_blur.frag', paperScan: 'paper_scan.frag',
 };
 const block = 'const SHADERS = {\n' + Object.entries(sh).map(([k, f]) => `  ${k}: \`${esc(rd('shaders/' + f))}\`,`).join('\n') + '\n};\n';
 
@@ -170,12 +171,107 @@ const M = srcMap(W, H); const top = M.top, bh = M.bh;
 { const a = window.__demoFrame(), b = window.__demoFrame();
   const da = a.getContext('2d').getImageData(0, 0, a.width, a.height).data, db = b.getContext('2d').getImageData(0, 0, b.width, b.height).data;
   let m = 0; for (let i = 0; i < da.length; i++) m = Math.max(m, Math.abs(da[i] - db[i])); log('R8 demo max diff (0)', m); }
+
+// ---- Бумага и печать (P1–P9) ----
+{
+  const pcv = document.createElement('canvas');
+  const paper = new PaperPrint(pcv);
+  const PNEUT = Object.assign({}, PAPER.DEFAULTS, {
+    mix: 1, seed: 1337, simDpi: 600, oneBitMode: 1, gutterSide: -1, colorMode: 1,
+    paperTone: 0, paperBright: 1, fiberStrength: 0, fiberScale: 1,
+    grainAniso: 0, pulpFlecks: 0, edgeYellow: 0, bumpLight: 0,
+    dotGain: 0, feather: 0, inkDensity: 1, inkLift: 0,
+    pinholes: 0, rollerSkips: 0, inkPooling: 0, inkHalo: 0,
+    plateMisreg: 0, showThrough: 0, backOffsetX: 0, backScale: 1,
+    gutterShadow: 0, gutterCurl: 0, skew: 0, lampVignette: 0,
+    cisFringe: 0, scannerDust: 0, scanNoise: 0, contrast: 1,
+  });
+  function prender(src, over) {
+    paper.setImage(src, 4096);
+    Object.assign(paper.params, PNEUT, over || {});
+    paper.render();
+    const gl = paper.gl, w = paper.size.w, h = paper.size.h;
+    const raw = new Uint8Array(w * h * 4);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, raw);
+    const px = new Uint8Array(w * h * 4);
+    for (let y = 0; y < h; y++) px.set(raw.subarray((h - 1 - y) * w * 4, (h - y) * w * 4), y * w * 4);
+    return { px, w, h };
+  }
+  const PW = 512, PH = 512;
+  const pc = document.createElement('canvas'); pc.width = PW; pc.height = PH;
+  const pg = pc.getContext('2d');
+  pg.fillStyle = '#fff'; pg.fillRect(0, 0, PW, PH);
+  pg.fillStyle = '#000'; pg.fillRect(40, 40, 160, 200); // сплошная чёрная область слева
+  // 2x2 скринтон внизу слева
+  for (let y = 280; y < 440; y += 4) for (let x = 40; x < 200; x += 4) pg.fillRect(x, y, 2, 2);
+
+  // P1: mix=0 exact и нейтраль <= 2
+  { const m0 = prender(pc, { mix: 0, dotGain: 0.8, paperTone: 2 });
+    const sd = pg.getImageData(0, 0, PW, PH).data;
+    let mx = 0; for (let i = 0; i < sd.length; i += 4) for (let k = 0; k < 3; k++) mx = Math.max(mx, Math.abs(sd[i + k] - m0.px[i + k]));
+    log('P1 paper mix=0 max diff (0)', mx);
+    const n1 = prender(pc, { mix: 1 });
+    log('P1 paper neutral center diff (<=2)', diff(n1, m0, 240, 40, 460, 460)); }
+  // P2: 1-bit 1px шахматка сохраняется при oneBitMode=1
+  { const ch = document.createElement('canvas'); ch.width = 256; ch.height = 256; const cg = ch.getContext('2d');
+    for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) { cg.fillStyle = (x + y) % 2 ? '#fff' : '#000'; cg.fillRect(x, y, 1, 1); }
+    const o = prender(ch, { oneBitMode: 1 });
+    const i = (128 * 256 + 128) * 4;
+    log('P2 1-bit 1px checker [0,255]+-2', [o.px[i], o.px[i + 4]]); }
+  // P3: dotGain монотонно темнит растр и не темнит белое поле
+  { const g0 = prender(pc, { dotGain: 0 }), g1 = prender(pc, { dotGain: 0.5 }), g2 = prender(pc, { dotGain: 1 });
+    const meanBox = (r, x0, y0, x1, y1) => { let s = 0, n = 0; for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { s += r.px[(y * r.w + x) * 4]; n++; } return +(s / n).toFixed(2); };
+    const m0 = meanBox(g0, 50, 290, 190, 430), m1 = meanBox(g1, 50, 290, 190, 430), m2 = meanBox(g2, 50, 290, 190, 430);
+    const wDiff = diff(g0, g2, 260, 40, 460, 220);
+    log('P3 dotGain monotonic & white clean', m0 > m1 && m1 > m2 && (m0 - m2) > 10 && wDiff <= 1 ? m0 + '>' + m1 + '>' + m2 + '|w=' + wDiff : false); }
+  // P4: feather даёт неоднородный капиллярный край по Y
+  { const f0 = prender(pc, { feather: 0 }), f1 = prender(pc, { feather: 0.8 });
+    const fd = diff(f0, f1, 194, 48, 206, 232);
+    const vals = []; for (let y = 50; y < 230; y++) vals.push(f1.px[(y * PW + 200) * 4]);
+    const mu = vals.reduce((a, b) => a + b, 0) / vals.length;
+    const sd = Math.sqrt(vals.reduce((a, b) => a + (b - mu) * (b - mu), 0) / vals.length);
+    log('P4 feather edge diff & Y-var', fd > 4 && sd > 5 ? fd.toFixed(1) + '|sd=' + sd.toFixed(1) : false); }
+  // P5: pinholes и rollerSkips открывают поры в чёрном, не трогая белое
+  { const v0 = prender(pc, { pinholes: 0, rollerSkips: 0 }), v1 = prender(pc, { pinholes: 0.8, rollerSkips: 0.8 });
+    let ch = 0; for (let y = 50; y < 230; y++) for (let x = 50; x < 190; x++) if (v1.px[(y * PW + x) * 4] - v0.px[(y * PW + x) * 4] > 20) ch++;
+    const wDiff = diff(v0, v1, 260, 40, 460, 220);
+    log('P5 voiding black px (>500) & white<=1', ch > 500 && wDiff <= 1 ? ch : false); }
+  // P6: волокна и рельеф + смена DPI 600->2400
+  { const t600 = prender(pc, { fiberStrength: 0.6, bumpLight: 0.5, simDpi: 600 });
+    const t2400 = prender(pc, { fiberStrength: 0.6, bumpLight: 0.5, simDpi: 2400 });
+    const vs = []; for (let y = 60; y < 200; y += 2) for (let x = 280; x < 440; x += 2) vs.push(t600.px[(y * PW + x) * 4]);
+    const mu = vs.reduce((a, b) => a + b, 0) / vs.length;
+    const sd = Math.sqrt(vs.reduce((a, b) => a + (b - mu) * (b - mu), 0) / vs.length);
+    const dpiDiff = diff(t600, t2400, 280, 60, 440, 200);
+    log('P6 fiber texture & 600->2400 DPI', sd > 2 && dpiDiff > 2 ? 'sd=' + sd.toFixed(1) + '|dpi=' + dpiDiff : false); }
+  // P7: просвет обратной стороны (showThrough)
+  { const s0 = prender(pc, { showThrough: 0 }), s1 = prender(pc, { showThrough: 0.7 });
+    const sd = diff(s0, s1, 320, 60, 460, 220);
+    log('P7 showThrough mirror ghost (3..25)', sd >= 3 && sd <= 25 ? sd : false); }
+  // P8: тень корешка слева > справа и CIS-кайма |R-B| > 4
+  { const g0 = prender(pc, { gutterShadow: 0.8, gutterSide: -1 });
+    let sl = 0, sr = 0, n = 0;
+    for (let y = 260; y < 440; y++) for (let x = 0; x < 24; x++) { sl += g0.px[(y * PW + x) * 4]; sr += g0.px[(y * PW + (PW - 1 - x)) * 4]; n++; }
+    const gDiff = +((sr - sl) / n).toFixed(1);
+    const c1 = prender(pc, { cisFringe: 0.8 });
+    let maxRB = 0; for (let y = 60; y < 220; y++) for (let x = 195; x < 206; x++) { const ii = (y * PW + x) * 4; maxRB = Math.max(maxRB, Math.abs(c1.px[ii] - c1.px[ii + 2])); }
+    log('P8 gutter>15 & CIS |R-B|>4', gDiff > 15 && maxRB > 4 ? gDiff + '|rb=' + maxRB : false); }
+  // P9: детерминизм и освобождение контекстов PaperPrint
+  { const a = prender(pc, { fiberStrength: 0.6, pinholes: 0.5, seed: 55 }), b = prender(pc, { fiberStrength: 0.6, pinholes: 0.5, seed: 55 });
+    let eq = a.px.length === b.px.length; for (let i = 0; eq && i < a.px.length; i++) if (a.px[i] !== b.px[i]) eq = false;
+    const live = [];
+    for (let i = 0; i < 3; i++) { const c2 = document.createElement('canvas'); c2.width = 2; c2.height = 2; const pe = new PaperPrint(c2); pe.setImage(pc, 4096); await pe.toBlob('image/png'); live.push(pe); pe.dispose(); }
+    log('P9 paper determinism & 0 live ctx', eq && live.filter((e) => !e.gl.isContextLost()).length === 0); }
+  paper.dispose();
+}
 document.getElementById('out').textContent = JSON.stringify(R, null, 1);
 `;
 
 const harness = `<!DOCTYPE html><html><body><pre id="out">PENDING</pre><script>
 ${block}
 ${rd('src/vhs-crt.js')}
+${rd('src/paper-print.js')}
 ${rd('src/demo-scene.js')}
 (async () => { try { ${measure} } catch (e) { document.getElementById('out').textContent = 'ERR ' + (e.stack || e); } })();
 </script></body></html>`;
@@ -226,7 +322,9 @@ const ui = `<pre id="uiout">PENDING</pre><script>
   document.getElementById('zoom').click();
   const z200 = document.getElementById('stage').classList.contains('zoom-200');
   document.getElementById('zoom').click();
-  R['zoom cycles 100/200/fit'] = z100 && z200 && !document.getElementById('stage').classList.contains('zoomed');
+  const z400 = document.getElementById('stage').classList.contains('zoom-400');
+  document.getElementById('zoom').click();
+  R['zoom cycles 100/200/400/fit'] = z100 && z200 && z400 && !document.getElementById('stage').classList.contains('zoomed');
   window.__app.params.filmDamage = 0.77; window.__app.params.signalLoss = 0.33;
   const savedJ = window.__vhsTools.exportPresetJson();
   document.getElementById('reset').click();
@@ -241,6 +339,15 @@ const ui = `<pre id="uiout">PENDING</pre><script>
   const zb = window.__vhsTools.makeZip([{ name: 'a.png', data: new Uint8Array([1, 2, 3, 4]) }]);
   const zhead = new Uint8Array(await zb.slice(0, 4).arrayBuffer());
   R['batch ZIP valid header'] = zhead[0] === 0x50 && zhead[1] === 0x4b && zhead[2] === 0x03 && zhead[3] === 0x04;
+  // Переключение на вкладку «Бумага и печать»
+  document.getElementById('tab-paper').click();
+  const pPresetsCnt = document.querySelectorAll('#p-presets button').length;
+  const pcv2 = document.getElementById('paper-view');
+  const ppx = new Uint8Array(pcv2.width * pcv2.height * 4);
+  window.__paperApp.gl.readPixels(0, 0, pcv2.width, pcv2.height, window.__paperApp.gl.RGBA, window.__paperApp.gl.UNSIGNED_BYTE, ppx);
+  let pnz = 0; for (let i = 0; i < ppx.length; i += 4) if (ppx[i] | ppx[i + 1] | ppx[i + 2]) pnz++;
+  R['paper tab active & 12 presets & rendered'] = document.body.dataset.tab === 'paper' && pPresetsCnt === 12 && pnz > 0;
+  document.getElementById('tab-vhs').click();
   const inp = document.getElementById('file'); const c = document.createElement('canvas'); c.width = 8; c.height = 8;
   const blob = await new Promise((r) => c.toBlob(r, 'image/png')); const f = new File([blob], 'a.png', { type: 'image/png' });
   let loads = 0; const sz = () => document.getElementById('imeta').textContent;

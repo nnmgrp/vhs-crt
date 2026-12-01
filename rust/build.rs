@@ -13,6 +13,10 @@ fn main() {
         "bloom_pre.frag",
         "bloom_blur.frag",
         "composite.frag",
+        "paper_field.frag",
+        "ink_press.frag",
+        "scan_blur.frag",
+        "paper_scan.frag",
     ] {
         let src = root.join(name);
         println!("cargo:rerun-if-changed={}", src.display());

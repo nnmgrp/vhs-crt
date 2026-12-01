@@ -1,12 +1,12 @@
 {
   "name": "vhs-crt",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "license": "Apache-2.0",
-  "description": "VHS / CRT degradation (WebGL2 prototype + wgpu port)",
+  "description": "VHS / CRT & Paper Print degradation (WebGL2 prototype + wgpu port)",
   "scripts": {
     "build": "node build.cjs",
-    "lint:js": "eslint src/app.js src/vhs-crt.js src/demo-scene.js",
+    "lint:js": "eslint src/app.js src/vhs-crt.js src/paper-print.js src/demo-scene.js",
     "lint:html": "html-validate vhs-crt.html src/index.html",
     "lint": "npm run lint:js && npm run lint:html",
     "test:measure": "node tests/measure.cjs",

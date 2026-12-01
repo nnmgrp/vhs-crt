@@ -35,8 +35,15 @@
   header h1 { font-size: 15px; margin: 0; letter-spacing: .04em; font-weight: 600; white-space: nowrap; }
   header h1 span { color: var(--accent); }
   .tag { font: 11px/1 var(--mono); color: var(--muted); border: 1px solid var(--line); padding: 4px 7px; border-radius: 4px; white-space: nowrap; }
+  .tabs { display: inline-flex; background: #101217; border: 1px solid var(--line); border-radius: 7px; padding: 2px; gap: 2px; }
+  .tabs button { padding: 4px 10px; font-size: 12px; border: none; background: transparent; color: var(--muted); border-radius: 5px; }
+  .tabs button.active { background: var(--accent); color: #17120d; font-weight: 600; }
   header .bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
   header .bar button { padding: 5px 9px; font-size: 12px; }
+  body[data-tab="vhs"] .only-paper { display: none; }
+  body[data-tab="paper"] .only-vhs { display: none; }
+  body[data-tab="vhs"] #paper-view { display: none; }
+  body[data-tab="paper"] #view { display: none; }
   main { display: grid; grid-template-columns: 340px 1fr; min-height: 0; }
   aside {
     border-right: 1px solid var(--line);
@@ -53,7 +60,8 @@
     overflow: auto;
     position: relative;
   }
-  .stage.zoomed { align-items: flex-start; justify-content: flex-start; }
+  .stage.zoomed { align-items: flex-start; justify-content: flex-start; cursor: grab; }
+  .stage.zoomed.panning { cursor: grabbing; }
   .canvas-wrap { position: relative; max-width: 100%; max-height: 100%; --split: 50%; user-select: none; }
   .stage.zoomed .canvas-wrap { max-width: none; max-height: none; }
   .canvas-wrap.split-on { cursor: ew-resize; }
@@ -66,6 +74,7 @@
   }
   .stage.zoom-100 canvas { max-width: none; max-height: none; width: var(--cw, auto); height: var(--ch, auto); }
   .stage.zoom-200 canvas { max-width: none; max-height: none; width: calc(var(--cw, 640px) * 2); height: calc(var(--ch, 360px) * 2); image-rendering: pixelated; }
+  .stage.zoom-400 canvas { max-width: none; max-height: none; width: calc(var(--cw, 640px) * 4); height: calc(var(--ch, 360px) * 4); image-rendering: pixelated; }
   .orig-overlay {
     display: none; position: absolute; inset: 0; width: 100%; height: 100%;
     pointer-events: none; box-shadow: none; background: transparent;
@@ -151,20 +160,27 @@
   }
 </style>
 </head>
-<body>
+<body data-tab="vhs">
 <header>
-  <h1>VHS <span>/</span> CRT — деградация артов</h1>
+  <h1>VHS <span>/</span> CRT <span>·</span> Печать</h1>
+  <div class="tabs" role="tablist" aria-label="Режим деградации">
+    <button type="button" id="tab-vhs" class="active" role="tab" aria-selected="true">VHS / CRT</button>
+    <button type="button" id="tab-paper" role="tab" aria-selected="false">Бумага и печать</button>
+  </div>
   <span class="tag">WebGL2 · GLSL ES 3.00 · naga-ready</span>
   <div class="bar">
-    <button type="button" id="seed">Новый зонд шума</button>
+    <button type="button" id="seed">Новый зонд</button>
     <button type="button" id="reset">Сброс</button>
-    <button type="button" id="anim">Анимация: выкл</button>
-    <button type="button" id="step" title="Шаг вперёд на 1 кадр (1/24 с)">Кадр +1</button>
-    <button type="button" id="cs">Цвет: BT.601</button>
-    <button type="button" id="std">Стандарт: NTSC (240 линий)</button>
+    <button type="button" id="anim" class="only-vhs">Анимация: выкл</button>
+    <button type="button" id="step" class="only-vhs" title="Шаг вперёд на 1 кадр (1/24 с)">Кадр +1</button>
+    <button type="button" id="cs" class="only-vhs">Цвет: BT.601</button>
+    <button type="button" id="std" class="only-vhs">Стандарт: NTSC (240 линий)</button>
+    <button type="button" id="p-dpi" class="only-paper" title="Физический масштаб волокон и растра (300 / 600 / 1200 / 2400 DPI)">DPI: 600</button>
+    <button type="button" id="p-1bit" class="only-paper active" title="Сохранять острые 1-bit скринтоны (GL_NEAREST на входе)">1-bit: вкл</button>
+    <button type="button" id="p-back" class="only-paper" title="Загрузить отдельное изображение для просвета обратной стороны листа">Оборот</button>
     <button type="button" id="compare" title="Клик или удержание Пробел">Сравнить: до</button>
     <button type="button" id="split" title="Интерактивная шторка До / После на холсте">Шторка</button>
-    <button type="button" id="zoom" title="Переключить масштаб: Вписать / 100% / 200%">Масштаб: вписать</button>
+    <button type="button" id="zoom" title="Переключить масштаб: Вписать / 100% / 200% / 400%">Масштаб: вписать</button>
   </div>
 </header>
 <main>
@@ -175,55 +191,89 @@
         <button type="button" id="pick" class="primary">Загрузить арт</button>
         <button type="button" id="demo">Демо-сцена</button>
         <button type="button" id="export">PNG</button>
-        <button type="button" id="export-webm" title="Записать 2.5 сек анимации в WebM">WebM</button>
+        <button type="button" id="export-webm" class="only-vhs" title="Записать 2.5 сек анимации в WebM">WebM</button>
         <button type="button" id="batch" title="Обработать несколько файлов и скачать ZIP">Пакет (ZIP)</button>
+        <button type="button" id="batch-cancel" style="display:none">Отмена</button>
+      </div>
+      <div class="preset-tools" style="margin-top:6px">
+        <label style="font-size:11.5px;color:var(--muted);display:flex;align-items:center;gap:5px;cursor:pointer">
+          <input type="checkbox" id="batch-rand" checked> Новый зонд на каждую страницу (Пакет)
+        </label>
       </div>
       <div class="meta" id="imeta">изображение не загружено</div>
       <input class="file" type="file" id="file" accept="image/*">
+      <input class="file" type="file" id="back-file" accept="image/*">
       <input class="file" type="file" id="batch-files" accept="image/*" multiple>
     </section>
 
-    <section>
-      <h2>Пресеты</h2>
-      <div class="row" id="presets"></div>
-      <div class="preset-tools">
-        <button type="button" id="preset-copy">Копировать JSON</button>
-        <button type="button" id="preset-load">Вставить JSON</button>
-        <span class="preset-msg" id="preset-msg"></span>
-      </div>
-    </section>
-
-    <section>
-      <h2>Общие</h2>
-      <div id="s-common"></div>
-    </section>
-
-    <section>
-      <h2>VHS-тракт</h2>
-      <details open><summary>Цвет и хрома</summary><div id="s-color"></div></details>
-      <details><summary>Строки и лента</summary><div id="s-tape"></div></details>
-      <details>
-        <summary>OSD / таймкод VHS</summary>
-        <div class="osd-grid">
-          <label><input type="checkbox" id="osd-on"> Показать OSD поверх кадра</label>
-          <select id="osd-mode" aria-label="Режим VHS OSD">
-            <option value="PLAY ▸">PLAY ▸</option>
-            <option value="PAUSE ❚❚">PAUSE ❚❚</option>
-            <option value="REC ●">REC ●</option>
-            <option value="STOP ■">STOP ■</option>
-            <option value="">(без метки)</option>
-          </select>
-          <input type="text" id="osd-right" value="SP  0:14:27" aria-label="Счётчик VHS">
-          <input type="text" id="osd-date" value="AUG. 14 1996" aria-label="Дата VHS">
+    <div class="only-vhs">
+      <section>
+        <h2>Пресеты</h2>
+        <div class="row" id="presets"></div>
+        <div class="preset-tools">
+          <button type="button" id="preset-copy">Копировать JSON</button>
+          <button type="button" id="preset-load">Вставить JSON</button>
+          <span class="preset-msg" id="preset-msg"></span>
         </div>
-      </details>
-    </section>
+      </section>
 
-    <section>
-      <h2>Кинескоп</h2>
-      <details open><summary>Геометрия и маска</summary><div id="s-crt"></div></details>
-      <details><summary>Свечение и цвет</summary><div id="s-glow"></div></details>
-    </section>
+      <section>
+        <h2>Общие</h2>
+        <div id="s-common"></div>
+      </section>
+
+      <section>
+        <h2>VHS-тракт</h2>
+        <details open><summary>Цвет и хрома</summary><div id="s-color"></div></details>
+        <details><summary>Строки и лента</summary><div id="s-tape"></div></details>
+        <details>
+          <summary>OSD / таймкод VHS</summary>
+          <div class="osd-grid">
+            <label><input type="checkbox" id="osd-on"> Показать OSD поверх кадра</label>
+            <select id="osd-mode" aria-label="Режим VHS OSD">
+              <option value="PLAY ▸">PLAY ▸</option>
+              <option value="PAUSE ❚❚">PAUSE ❚❚</option>
+              <option value="REC ●">REC ●</option>
+              <option value="STOP ■">STOP ■</option>
+              <option value="">(без метки)</option>
+            </select>
+            <input type="text" id="osd-right" value="SP  0:14:27" aria-label="Счётчик VHS">
+            <input type="text" id="osd-date" value="AUG. 14 1996" aria-label="Дата VHS">
+          </div>
+        </details>
+      </section>
+
+      <section>
+        <h2>Кинескоп</h2>
+        <details open><summary>Геометрия и маска</summary><div id="s-crt"></div></details>
+        <details><summary>Свечение и цвет</summary><div id="s-glow"></div></details>
+      </section>
+    </div>
+
+    <div class="only-paper">
+      <section>
+        <h2>Пресеты печати и скана</h2>
+        <div class="row" id="p-presets"></div>
+        <div class="preset-tools">
+          <button type="button" id="p-preset-copy">Копировать JSON</button>
+          <button type="button" id="p-preset-load">Вставить JSON</button>
+          <span class="preset-msg" id="p-preset-msg"></span>
+        </div>
+      </section>
+
+      <section>
+        <h2>Общие</h2>
+        <div id="p-common"></div>
+      </section>
+
+      <section>
+        <h2>Бумага и печать</h2>
+        <details open><summary>Бумага и волокна</summary><div id="p-paper"></div></details>
+        <details open><summary>Тушь, растр и потери</summary><div id="p-ink"></div></details>
+        <details><summary>Просвет оборота и пластины</summary><div id="p-plate"></div></details>
+        <details><summary>Сканер и переплёт</summary><div id="p-scan"></div></details>
+      </section>
+    </div>
 
     <div class="err" id="err"></div>
   </aside>
@@ -231,6 +281,7 @@
   <div class="stage" id="stage">
     <div class="canvas-wrap" id="cwrap">
       <canvas id="view" width="640" height="360"></canvas>
+      <canvas id="paper-view" width="640" height="360"></canvas>
       <canvas id="orig-view" class="orig-overlay" width="640" height="360" aria-hidden="true"></canvas>
       <div class="split-line" id="split-line" aria-hidden="true"><span>ДО</span><span>ПОСЛЕ</span></div>
     </div>
@@ -1194,6 +1245,576 @@ void main() {
   frag_color = vec4(clamp(out_rgb, 0.0, 1.0), 1.0);
 }
 `,
+  paperField: `#version 300 es
+precision highp float;
+precision highp int;
+
+layout(std140) uniform PaperParams {
+  vec4 p_time;   // x=w  y=h  z=sim_dpi  w=seed
+  vec4 p_ctrl;   // x=mix  y=one_bit  z=gutter_side  w=color_mode
+  vec4 paper_a;  // x=paper_tone  y=paper_bright  z=fiber_strength  w=fiber_scale
+  vec4 paper_b;  // x=grain_aniso  y=pulp_flecks  z=edge_yellow  w=bump_light
+  vec4 ink_a;    // x=dot_gain  y=feather  z=ink_density  w=ink_lift
+  vec4 ink_b;    // x=pinholes  y=roller_skips  z=ink_pooling  w=ink_halo
+  vec4 plate_a;  // x=plate_misreg  y=show_through  z=back_offset_x  w=back_scale
+  vec4 scan_a;   // x=gutter_shadow  y=gutter_curl  z=skew  w=lamp_vignette
+  vec4 scan_b;   // x=cis_fringe  y=scanner_dust  z=scan_noise  w=contrast
+  vec4 p_rsv0;   // x=step.x  y=step.y  z=has_back_tex  w=unused
+};
+
+in vec2 v_uv;
+layout(location = 0) out vec4 frag_color;
+
+const float HASH_A = 2.3283064365386963e-10; /* 1/2^32 */
+
+uint hash_int(uint x) {
+  x ^= x >> 16u;
+  x *= 0x7feb352du;
+  x ^= x >> 15u;
+  x *= 0x846ca68bu;
+  x ^= x >> 16u;
+  return x;
+}
+
+float rnd(uint a, uint b) {
+  return float(hash_int(a ^ hash_int(b))) * HASH_A;
+}
+
+float vnoise(vec2 p, uint s, uint salt) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  uint ix = uint(max(i.x + 32768.0, 0.0));
+  uint iy = uint(max(i.y + 32768.0, 0.0));
+  float a = rnd(ix * 1973u ^ iy * 9277u ^ s, salt);
+  float b = rnd((ix + 1u) * 1973u ^ iy * 9277u ^ s, salt);
+  float c = rnd(ix * 1973u ^ (iy + 1u) * 9277u ^ s, salt);
+  float d = rnd((ix + 1u) * 1973u ^ (iy + 1u) * 9277u ^ s, salt);
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+vec2 rot2(vec2 v, float ca, float sa) {
+  return vec2(v.x * ca - v.y * sa, v.x * sa + v.y * ca);
+}
+
+void main() {
+  vec2 res = max(p_time.xy, vec2(1.0));
+  vec2 uv = clamp(v_uv, 0.0, 1.0);
+  vec2 frag = uv * res;
+  uint seed = uint(max(p_time.w, 0.0)) + 1u;
+
+  float dpi_k = clamp(p_time.z / 600.0, 0.4, 5.0);
+  float fscale = max(0.3, paper_a.w) * dpi_k;
+  float aniso = clamp(paper_b.x, 0.0, 1.0);
+
+  /* R: 3-октавный рельеф бумаги (волна листа + спутанные волокна целлюлозы + микроворс 2400 DPI) */
+  vec2 stretch = vec2(1.0, 1.0 / (1.0 + 3.2 * aniso));
+  float n_sheet = vnoise(frag / (68.0 * fscale), seed, 11u);
+  float n_fib1 = vnoise((frag * stretch) / (5.2 * fscale), seed, 17u);
+  float n_fib2 = vnoise((rot2(frag, 0.848, 0.530) * vec2(1.0, 0.45)) / (3.8 * fscale), seed, 23u);
+  float n_fib3 = vnoise((rot2(frag, 0.669, -0.743) * vec2(1.0, 0.55)) / (2.4 * fscale), seed, 29u);
+  float n_micro = vnoise(frag / max(1.1, 1.45 * fscale), seed, 31u);
+  float height = clamp(n_sheet * 0.22 + n_fib1 * 0.30 + n_fib2 * 0.22 + n_fib3 * 0.14 + n_micro * 0.12, 0.0, 1.0);
+
+  /* G: капиллярная впитываемость (сильнее во впадинах между волокнами + направленные капилляры) */
+  float cap1 = vnoise((frag * stretch) / (3.6 * fscale), seed ^ 0x517cc1b7u, 37u);
+  float cap2 = vnoise(rot2(frag, 0.92, -0.39) / (10.5 * fscale), seed ^ 0x27d4eb2du, 41u);
+  float absorb = clamp((1.0 - height) * 0.42 + cap1 * 0.38 + cap2 * 0.20, 0.0, 1.0);
+
+  /* B: карта потерь переноса краски — микропоры pinholes + крупные проплешины валика rollerSkips */
+  float pin_amt = clamp(ink_b.x, 0.0, 1.0);
+  float skip_amt = clamp(ink_b.y, 0.0, 1.0);
+  float void_m = 0.0;
+  if (pin_amt > 0.001) {
+    float p_fine = vnoise(frag / max(1.1, 1.75 * fscale), seed ^ 0x9e3779b9u, 43u);
+    float p_med = vnoise(frag / (4.4 * fscale), seed ^ 0x85ebca6bu, 47u);
+    float pit = p_fine * 0.62 + p_med * 0.38;
+    float p_thr = 0.88 - 0.30 * pin_amt;
+    void_m = max(void_m, smoothstep(p_thr, p_thr + 0.12, pit) * (0.45 + 0.55 * pin_amt));
+  }
+  if (skip_amt > 0.001) {
+    /* Полосы сухого валика (вдоль проката Y) + пятна пыли на офсетной пластине */
+    float band_x = vnoise(vec2(frag.x / (18.0 * fscale), frag.y / (220.0 * fscale)), seed ^ 0xc2b2ae35u, 53u);
+    float patch_s = vnoise(frag / (24.0 * fscale), seed ^ 0x27d4eb2du, 59u);
+    float detail_s = vnoise(frag / (5.5 * fscale), seed ^ 0x165667b1u, 61u);
+    float skip_raw = band_x * 0.52 + patch_s * 0.30 + detail_s * 0.18;
+    float s_thr = 0.84 - 0.28 * skip_amt;
+    void_m = max(void_m, smoothstep(s_thr, s_thr + 0.14, skip_raw) * (0.50 + 0.50 * skip_amt));
+  }
+
+  /* A: вкрапления древесной массы (pulp flecks) для дешёвой журнальной и газетной бумаги */
+  float fleck_amt = clamp(paper_b.y, 0.0, 1.0);
+  float fleck = 0.0;
+  if (fleck_amt > 0.001) {
+    float csz = max(14.0, 26.0 * fscale);
+    vec2 gp = frag / csz;
+    vec2 fc = floor(gp);
+    vec2 fl = fract(gp) - 0.5;
+    uint cx = uint(max(fc.x, 0.0));
+    uint cy = uint(max(fc.y, 0.0));
+    uint ch = cx * 374761393u ^ cy * 668265263u ^ seed * 1597334677u;
+    if (rnd(ch, 67u) < fleck_amt * 0.24) {
+      vec2 off = (vec2(rnd(ch, 71u), rnd(ch, 73u)) - 0.5) * 0.62;
+      vec2 dv = fl - off;
+      float ang = rnd(ch, 79u) * 6.283185;
+      vec2 rv = rot2(dv, cos(ang), sin(ang)) * vec2(1.0, 1.8 + 2.8 * rnd(ch, 83u));
+      float rr = 0.035 + 0.065 * rnd(ch, 89u);
+      fleck = (1.0 - smoothstep(rr * 0.45, rr, length(rv))) * (0.50 + 0.50 * rnd(ch, 97u));
+    }
+  }
+
+  frag_color = vec4(height, absorb, clamp(void_m, 0.0, 1.0), clamp(fleck, 0.0, 1.0));
+}
+`,
+  inkPress: `#version 300 es
+precision highp float;
+precision highp int;
+
+layout(std140) uniform PaperParams {
+  vec4 p_time;   // x=w  y=h  z=sim_dpi  w=seed
+  vec4 p_ctrl;   // x=mix  y=one_bit  z=gutter_side  w=color_mode
+  vec4 paper_a;  // x=paper_tone  y=paper_bright  z=fiber_strength  w=fiber_scale
+  vec4 paper_b;  // x=grain_aniso  y=pulp_flecks  z=edge_yellow  w=bump_light
+  vec4 ink_a;    // x=dot_gain  y=feather  z=ink_density  w=ink_lift
+  vec4 ink_b;    // x=pinholes  y=roller_skips  z=ink_pooling  w=ink_halo
+  vec4 plate_a;  // x=plate_misreg  y=show_through  z=back_offset_x  w=back_scale
+  vec4 scan_a;   // x=gutter_shadow  y=gutter_curl  z=skew  w=lamp_vignette
+  vec4 scan_b;   // x=cis_fringe  y=scanner_dust  z=scan_noise  w=contrast
+  vec4 p_rsv0;   // x=step.x  y=step.y  z=has_back_tex  w=unused
+};
+
+uniform sampler2D u_src;
+uniform sampler2D u_paper;
+uniform sampler2D u_back;
+
+in vec2 v_uv;
+layout(location = 0) out vec4 frag_color;
+
+float luma709(vec3 c) {
+  return dot(c, vec3(0.2126, 0.7152, 0.0722));
+}
+
+vec3 sample_src(vec2 q, vec2 texel) {
+  return texture(u_src, clamp(q, texel * 0.5, 1.0 - texel * 0.5)).rgb;
+}
+
+void main() {
+  vec2 res = max(p_time.xy, vec2(1.0));
+  vec2 uv = clamp(v_uv, 0.0, 1.0);
+  vec2 texel = 1.0 / res;
+
+  if (p_ctrl.x <= 0.0001) {
+    vec3 orig = texture(u_src, uv).rgb;
+    frag_color = vec4(orig, 1.0 - luma709(orig));
+    return;
+  }
+
+  float dpi_k = clamp(p_time.z / 600.0, 0.4, 5.0);
+  float fscale = max(0.3, paper_a.w) * dpi_k;
+  float dot_gain = clamp(ink_a.x, 0.0, 1.0);
+  float feather = clamp(ink_a.y, 0.0, 1.0);
+  float ink_dens = clamp(ink_a.z, 0.4, 1.5);
+  float pooling = clamp(ink_b.z, 0.0, 1.0);
+  float misreg = clamp(plate_a.x, 0.0, 6.0);
+  float show_thr = clamp(plate_a.y, 0.0, 1.0);
+  float color_mode = p_ctrl.w;
+
+  vec4 pm = texture(u_paper, uv);
+  float absorb = pm.g;
+  float void_m = pm.b;
+
+  /* Капиллярное смещение границ туши вдоль локального направления волокон бумаги */
+  vec2 p_ink = uv;
+  if (feather > 0.001) {
+    vec2 goff = max(1.0, fscale * 0.8) * texel;
+    float pr = texture(u_paper, clamp(uv + vec2(goff.x, 0.0), texel, 1.0 - texel)).g;
+    float pl = texture(u_paper, clamp(uv - vec2(goff.x, 0.0), texel, 1.0 - texel)).g;
+    float pu = texture(u_paper, clamp(uv + vec2(0.0, goff.y), texel, 1.0 - texel)).g;
+    float pd = texture(u_paper, clamp(uv - vec2(0.0, goff.y), texel, 1.0 - texel)).g;
+    vec2 fgrad = vec2(pr - pl, pu - pd);
+    float fshift = feather * (1.05 + 1.15 * absorb) * min(1.65, max(0.85, fscale));
+    p_ink = clamp(uv + fgrad * fshift * texel * 4.4, texel * 0.5, 1.0 - texel * 0.5);
+  }
+
+  vec3 c0 = sample_src(p_ink, texel);
+  vec3 ink_rgb = c0;
+  float ink_k = 1.0 - luma709(c0);
+
+  /* Физическое растискивание (dot gain) и краевой наплыв пигмента (ink pooling) */
+  if (dot_gain > 0.001 || pooling > 0.001) {
+    float rad = (0.65 + 1.20 * dot_gain) * max(1.0, fscale * 0.85);
+    vec2 od = vec2(rad) * texel;
+    vec2 od7 = od * 0.7071;
+    vec3 cl = sample_src(p_ink - vec2(od.x, 0.0), texel);
+    vec3 cr = sample_src(p_ink + vec2(od.x, 0.0), texel);
+    vec3 cu = sample_src(p_ink - vec2(0.0, od.y), texel);
+    vec3 cd = sample_src(p_ink + vec2(0.0, od.y), texel);
+    vec3 ctl = sample_src(p_ink + vec2(-od7.x, -od7.y), texel);
+    vec3 ctr = sample_src(p_ink + vec2( od7.x, -od7.y), texel);
+    vec3 cbl = sample_src(p_ink + vec2(-od7.x,  od7.y), texel);
+    vec3 cbr = sample_src(p_ink + vec2( od7.x,  od7.y), texel);
+
+    vec3 c_avg = c0 * 0.20 + (cl + cr + cu + cd) * 0.12 + (ctl + ctr + cbl + cbr) * 0.08;
+    vec3 c_min = min(c0, min(min(cl, cr), min(cu, cd)));
+    vec3 c_min2 = min(c_min, min(min(ctl, ctr), min(cbl, cbr)));
+
+    if (dot_gain > 0.001) {
+      /* Белое поле (c_min2 ≈ 1) не темнеет; чёрные штрихи и растр расширяются по впитываемости */
+      vec3 gain_target = mix(c_avg, c_min2, 0.35 + 0.45 * absorb);
+      float g_amt = dot_gain * (0.62 + 0.55 * absorb);
+      ink_rgb = min(ink_rgb, mix(ink_rgb, gain_target, clamp(g_amt, 0.0, 0.96)));
+    }
+
+    if (pooling > 0.001) {
+      /* Сгущение пигмента по внутреннему краю заливки и лёгкое осветление середины */
+      float k_now = 1.0 - luma709(ink_rgb);
+      float k_avg = 1.0 - luma709(c_avg);
+      float edge_ring = clamp((k_now - k_avg) * 2.6, 0.0, 1.0) * smoothstep(0.08, 0.45, k_now);
+      float inner_flat = smoothstep(0.55, 0.96, k_avg) * (1.0 - edge_ring);
+      float mod_k = 1.0 + pooling * (0.28 * edge_ring - 0.14 * inner_flat * (0.4 + 0.6 * pm.r));
+      ink_rgb = clamp(1.0 - (1.0 - ink_rgb) * mod_k, 0.0, 1.0);
+    }
+  }
+
+  /* Режим цветности: 0 = ч/б манга, 1 = цветной офсет/ризограф, 2 = дуотон (ч/б + красный) */
+  if (color_mode < 0.5) {
+    float g_val = luma709(ink_rgb);
+    ink_rgb = vec3(g_val);
+  } else if (color_mode < 1.5) {
+    if (misreg > 0.001) {
+      float ms = misreg * max(1.0, dpi_k * 0.7);
+      float r_ch = sample_src(p_ink + vec2( 0.90,  0.35) * ms * texel, texel).r;
+      float g_ch = sample_src(p_ink + vec2(-0.75,  0.65) * ms * texel, texel).g;
+      float b_ch = sample_src(p_ink + vec2( 0.15, -0.95) * ms * texel, texel).b;
+      ink_rgb = mix(ink_rgb, vec3(r_ch, g_ch, b_ch), 0.78);
+    }
+  } else {
+    /* Дуотон: чёрная пластина + смещённая красная/вермильоновая пластина */
+    float ms = max(misreg, 0.5) * max(1.0, dpi_k * 0.7);
+    vec3 c_spot = sample_src(p_ink + vec2(1.0, 0.55) * ms * texel, texel);
+    float k_base = 1.0 - luma709(ink_rgb);
+    float red_sig = clamp((c_spot.r - 0.5 * (c_spot.g + c_spot.b)) * 1.8 + smoothstep(0.18, 0.65, 1.0 - luma709(c_spot)) * 0.45, 0.0, 1.0);
+    float k_black = smoothstep(0.45, 0.92, k_base) * k_base;
+    vec3 spot_col = mix(vec3(1.0), vec3(0.84, 0.22, 0.14), red_sig * 0.85);
+    ink_rgb = spot_col * (1.0 - k_black * 0.94);
+  }
+
+  /* Насыщенность / плотность туши */
+  vec3 ink_amt = clamp((1.0 - ink_rgb) * ink_dens, 0.0, 1.0);
+
+  /* Потери печати: микропоры pinholes и проплешины валика выбивают краску только там, где она есть */
+  if (void_m > 0.001) {
+    ink_amt *= (1.0 - void_m * 0.88);
+  }
+
+  ink_rgb = clamp(1.0 - ink_amt, 0.0, 1.0);
+  ink_k = clamp(1.0 - luma709(ink_rgb), 0.0, 1.0);
+
+  /* Просвет обратной стороны листа (show-through) */
+  if (show_thr > 0.001) {
+    float bsc = max(plate_a.w, 0.5);
+    vec2 buv = vec2(1.0 - uv.x + plate_a.z, (uv.y - 0.5) / bsc + 0.5);
+    if (buv.x >= 0.0 && buv.x <= 1.0 && buv.y >= 0.0 && buv.y <= 1.0) {
+      vec2 bo = vec2(2.2 * max(1.0, dpi_k * 0.75)) * texel;
+      vec3 b0;
+      if (p_rsv0.z > 0.5) {
+        b0 = (
+          texture(u_back, clamp(buv, texel, 1.0 - texel)).rgb * 0.40 +
+          texture(u_back, clamp(buv + vec2(bo.x, 0.0), texel, 1.0 - texel)).rgb * 0.15 +
+          texture(u_back, clamp(buv - vec2(bo.x, 0.0), texel, 1.0 - texel)).rgb * 0.15 +
+          texture(u_back, clamp(buv + vec2(0.0, bo.y), texel, 1.0 - texel)).rgb * 0.15 +
+          texture(u_back, clamp(buv - vec2(0.0, bo.y), texel, 1.0 - texel)).rgb * 0.15
+        );
+      } else {
+        b0 = (
+          sample_src(buv, texel) * 0.40 +
+          sample_src(buv + vec2(bo.x, 0.0), texel) * 0.15 +
+          sample_src(buv - vec2(bo.x, 0.0), texel) * 0.15 +
+          sample_src(buv + vec2(0.0, bo.y), texel) * 0.15 +
+          sample_src(buv - vec2(0.0, bo.y), texel) * 0.15
+        );
+      }
+      float back_k = clamp(1.0 - luma709(b0), 0.0, 1.0);
+      float bleed_vis = back_k * show_thr * 0.125 * (1.0 - ink_k * 0.85);
+      ink_rgb *= (1.0 - bleed_vis);
+    }
+  }
+
+  frag_color = vec4(clamp(ink_rgb, 0.0, 1.0), ink_k);
+}
+`,
+  scanBlur: `#version 300 es
+precision highp float;
+precision highp int;
+
+layout(std140) uniform PaperParams {
+  vec4 p_time;
+  vec4 p_ctrl;
+  vec4 paper_a;
+  vec4 paper_b;
+  vec4 ink_a;
+  vec4 ink_b;
+  vec4 plate_a;
+  vec4 scan_a;
+  vec4 scan_b;
+  vec4 p_rsv0;
+};
+
+uniform sampler2D u_src;
+
+in vec2 v_uv;
+layout(location = 0) out vec4 frag_color;
+
+void main() {
+  vec2 uv = clamp(v_uv, 0.0, 1.0);
+  vec2 d = p_rsv0.xy;
+
+  /* 13-точечный круговой 2D-Гаусс для масляного ореола туши и рассеяния в бумаге */
+  vec4 acc = texture(u_src, uv) * 0.16;
+  acc += (texture(u_src, clamp(uv + vec2( d.x,  d.y) * 1.1, 0.0, 1.0)) +
+          texture(u_src, clamp(uv + vec2(-d.x,  d.y) * 1.1, 0.0, 1.0)) +
+          texture(u_src, clamp(uv + vec2( d.x, -d.y) * 1.1, 0.0, 1.0)) +
+          texture(u_src, clamp(uv + vec2(-d.x, -d.y) * 1.1, 0.0, 1.0))) * 0.10;
+  acc += (texture(u_src, clamp(uv + vec2( d.x * 2.4, 0.0), 0.0, 1.0)) +
+          texture(u_src, clamp(uv + vec2(-d.x * 2.4, 0.0), 0.0, 1.0)) +
+          texture(u_src, clamp(uv + vec2(0.0,  d.y * 2.4), 0.0, 1.0)) +
+          texture(u_src, clamp(uv + vec2(0.0, -d.y * 2.4), 0.0, 1.0))) * 0.07;
+  acc += (texture(u_src, clamp(uv + vec2( d.x,  d.y) * 3.4, 0.0, 1.0)) +
+          texture(u_src, clamp(uv + vec2(-d.x,  d.y) * 3.4, 0.0, 1.0)) +
+          texture(u_src, clamp(uv + vec2( d.x, -d.y) * 3.4, 0.0, 1.0)) +
+          texture(u_src, clamp(uv + vec2(-d.x, -d.y) * 3.4, 0.0, 1.0))) * 0.04;
+
+  frag_color = clamp(acc, 0.0, 1.0);
+}
+`,
+  paperScan: `#version 300 es
+precision highp float;
+precision highp int;
+
+layout(std140) uniform PaperParams {
+  vec4 p_time;   // x=w  y=h  z=sim_dpi  w=seed
+  vec4 p_ctrl;   // x=mix  y=one_bit  z=gutter_side  w=color_mode
+  vec4 paper_a;  // x=paper_tone  y=paper_bright  z=fiber_strength  w=fiber_scale
+  vec4 paper_b;  // x=grain_aniso  y=pulp_flecks  z=edge_yellow  w=bump_light
+  vec4 ink_a;    // x=dot_gain  y=feather  z=ink_density  w=ink_lift
+  vec4 ink_b;    // x=pinholes  y=roller_skips  z=ink_pooling  w=ink_halo
+  vec4 plate_a;  // x=plate_misreg  y=show_through  z=back_offset_x  w=back_scale
+  vec4 scan_a;   // x=gutter_shadow  y=gutter_curl  z=skew  w=lamp_vignette
+  vec4 scan_b;   // x=cis_fringe  y=scanner_dust  z=scan_noise  w=contrast
+  vec4 p_rsv0;   // x=step.x  y=step.y  z=has_back_tex  w=unused
+};
+
+uniform sampler2D u_src;
+uniform sampler2D u_paper;
+uniform sampler2D u_blur;
+uniform sampler2D u_orig;
+
+in vec2 v_uv;
+layout(location = 0) out vec4 frag_color;
+
+const float HASH_A = 2.3283064365386963e-10;
+
+uint hash_int(uint x) {
+  x ^= x >> 16u;
+  x *= 0x7feb352du;
+  x ^= x >> 15u;
+  x *= 0x846ca68bu;
+  x ^= x >> 16u;
+  return x;
+}
+
+float rnd(uint a, uint b) {
+  return float(hash_int(a ^ hash_int(b))) * HASH_A;
+}
+
+float to_linear1(float c) {
+  return (c <= 0.04045) ? (c / 12.92) : pow((c + 0.055) / 1.055, 2.4);
+}
+
+vec3 to_linear(vec3 c) {
+  vec3 cc = max(c, vec3(0.0));
+  return vec3(to_linear1(cc.r), to_linear1(cc.g), to_linear1(cc.b));
+}
+
+float to_srgb1(float c) {
+  return (c < 0.0031308) ? (c * 12.92) : (1.055 * pow(c, 1.0 / 2.4) - 0.055);
+}
+
+vec3 to_srgb(vec3 c) {
+  vec3 cc = clamp(c, 0.0, 1.0);
+  return vec3(to_srgb1(cc.r), to_srgb1(cc.g), to_srgb1(cc.b));
+}
+
+/* Палитра подложки бумаги: 0 = чисто белая (нейтрально), 1 = кремовый танкобон,
+   2 = серая газетная, 3 = розовато-жёлтая журнальная senkashi */
+vec3 paper_palette(float tone) {
+  vec3 c0 = vec3(1.000, 1.000, 1.000);
+  vec3 c1 = vec3(0.955, 0.918, 0.835);
+  vec3 c2 = vec3(0.865, 0.855, 0.822);
+  vec3 c3 = vec3(0.935, 0.868, 0.818);
+  if (tone < 1.0) return mix(c0, c1, clamp(tone, 0.0, 1.0));
+  if (tone < 2.0) return mix(c1, c2, clamp(tone - 1.0, 0.0, 1.0));
+  return mix(c2, c3, clamp(tone - 2.0, 0.0, 1.0));
+}
+
+void main() {
+  vec2 res = max(p_time.xy, vec2(1.0));
+  vec2 uv = clamp(v_uv, 0.0, 1.0);
+  vec2 texel = 1.0 / res;
+  float mix_amt = clamp(p_ctrl.x, 0.0, 1.0);
+
+  if (mix_amt <= 0.0001) {
+    frag_color = vec4(texture(u_orig, uv).rgb, 1.0);
+    return;
+  }
+
+  uint seed = uint(max(p_time.w, 0.0)) + 1u;
+  float dpi_k = clamp(p_time.z / 600.0, 0.4, 5.0);
+  float fscale = max(0.3, paper_a.w) * dpi_k;
+
+  /* Геометрия скана: лёгкий перекос листа (skew) и изгиб страницы у корешка переплёта */
+  vec2 p = uv;
+  float skew_deg = clamp(scan_a.z, -2.5, 2.5);
+  if (abs(skew_deg) > 0.001) {
+    float ang = skew_deg * 0.01745329;
+    float ca = cos(ang);
+    float sa = sin(ang);
+    vec2 q = (p - 0.5) * vec2(res.x / res.y, 1.0);
+    vec2 rq = vec2(q.x * ca - q.y * sa, q.x * sa + q.y * ca);
+    p = rq * vec2(res.y / res.x, 1.0) + 0.5;
+  }
+
+  float g_side = p_ctrl.z;
+  float g_dist = (g_side > 0.2) ? (1.0 - p.x) : ((g_side < -0.2) ? p.x : min(p.x, 1.0 - p.x));
+  float g_zone = smoothstep(0.24, 0.0, g_dist);
+  float g_curl = clamp(scan_a.y, 0.0, 1.0);
+  if (g_curl > 0.001) {
+    float sign_x = (g_side > 0.2) ? -1.0 : ((g_side < -0.2) ? 1.0 : ((p.x < 0.5) ? 1.0 : -1.0));
+    p.x += sign_x * g_zone * g_zone * g_curl * 0.045;
+    p.y += (p.y - 0.5) * g_zone * g_zone * g_curl * 0.035;
+  }
+
+  vec2 pc = clamp(p, texel * 0.5, 1.0 - texel * 0.5);
+  vec4 press = texture(u_src, pc);
+  vec4 pmap = texture(u_paper, pc);
+  vec4 blr = texture(u_blur, pc);
+
+  /* Микро-цветовая кайма CIS/CCD сканера на контрастных вертикальных границах */
+  float cis = clamp(scan_b.x, 0.0, 1.0);
+  vec3 press_rgb = press.rgb;
+  if (cis > 0.001) {
+    float cdx = (0.45 + 0.75 * cis) * min(1.5, max(0.8, dpi_k * 0.45)) * texel.x;
+    float r_s = texture(u_src, clamp(pc + vec2(cdx, 0.0), texel, 1.0 - texel)).r;
+    float b_s = texture(u_src, clamp(pc - vec2(cdx, 0.0), texel, 1.0 - texel)).b;
+    press_rgb.r = mix(press_rgb.r, r_s, cis * 0.42);
+    press_rgb.b = mix(press_rgb.b, b_s, cis * 0.42);
+  }
+
+  /* Цвет подложки бумаги, старение краёв, вкрапления древесной массы и боковой рельеф лампы */
+  vec3 p_col = paper_palette(paper_a.x) * clamp(paper_a.y, 0.5, 1.05);
+  float edge_y = clamp(paper_b.z, 0.0, 1.0);
+  if (edge_y > 0.001) {
+    vec2 ec = abs(p - 0.5) * 2.0;
+    float em = smoothstep(0.35, 1.0, max(ec.x, ec.y));
+    vec3 aged = p_col * vec3(0.96, 0.87, 0.68);
+    p_col = mix(p_col, aged, em * edge_y * 0.78);
+  }
+  if (pmap.a > 0.001) {
+    p_col = mix(p_col, p_col * vec3(0.56, 0.48, 0.36), pmap.a * 0.68);
+  }
+
+  float fstr = clamp(paper_a.z, 0.0, 1.0);
+  float bump = clamp(paper_b.w, 0.0, 1.0);
+  float dh = 0.0;
+  if (bump > 0.001) {
+    vec2 bo = max(1.0, fscale * 0.65) * texel;
+    float hr = texture(u_paper, clamp(pc + vec2(bo.x, 0.0), texel, 1.0 - texel)).r;
+    float hl = texture(u_paper, clamp(pc - vec2(bo.x, 0.0), texel, 1.0 - texel)).r;
+    float hu = texture(u_paper, clamp(pc + vec2(0.0, bo.y), texel, 1.0 - texel)).r;
+    float hd = texture(u_paper, clamp(pc - vec2(0.0, bo.y), texel, 1.0 - texel)).r;
+    dh = (hr - hl) * 0.7 + (hu - hd) * 0.7;
+  }
+  float fib_mod = 1.0 + (pmap.r - 0.5) * 0.22 * fstr + dh * 0.45 * bump;
+  p_col = clamp(p_col * fib_mod, 0.0, 1.0);
+
+  /* Ореол впитанного масла/связующего вокруг плотной туши (inkHalo) */
+  float halo_amt = clamp(ink_b.w, 0.0, 1.0);
+  if (halo_amt > 0.001) {
+    float outer_h = clamp((blr.a - press.a * 0.55) * 1.65, 0.0, 1.0);
+    p_col = mix(p_col, p_col * vec3(0.92, 0.86, 0.74), outer_h * halo_amt * 0.52);
+  }
+
+  /* Матовый подъём чёрного типографской краски (inkLift) и перемножение в Linear RGB */
+  float ilift = clamp(ink_a.w, 0.0, 0.35);
+  vec3 ink_lifted = press_rgb * (1.0 - ilift) + ilift * vec3(0.24, 0.23, 0.22);
+  vec3 lin = to_linear(p_col) * to_linear(ink_lifted);
+
+  /* Слабый отблеск рельефа волокон сквозь чёрную тушь при макро-скане 2400 DPI */
+  if (bump > 0.001) {
+    lin += max(dh, 0.0) * 0.055 * bump * press.a;
+  }
+
+  /* Тень корешка переплёта и неравномерность лампы планшетного сканера */
+  float g_sh = clamp(scan_a.x, 0.0, 1.0);
+  if (g_sh > 0.001) {
+    lin *= 1.0 - g_sh * 0.68 * pow(g_zone, 1.65);
+  }
+  float lvig = clamp(scan_a.w, 0.0, 1.0);
+  if (lvig > 0.001) {
+    vec2 cc = p * 2.0 - 1.0;
+    lin *= 1.0 - lvig * 0.28 * smoothstep(0.25, 1.35, length(cc));
+  }
+
+  vec3 col = to_srgb(lin);
+
+  /* Пылинки на стекле и редкая тонкая вертикальная полоса калибровки CIS-датчика */
+  float dust = clamp(scan_b.y, 0.0, 1.0);
+  vec2 frag = uv * res;
+  if (dust > 0.001) {
+    /* Вертикальная полоса пылинки на линейке сканера */
+    uint st_s = seed ^ 0x45d9f3bu;
+    float sx = 0.08 + 0.84 * rnd(st_s, 13u);
+    float sw = 1.1 * max(1.0, dpi_k * 0.5) * texel.x;
+    float d_st = abs(uv.x - sx);
+    if (d_st < sw * 2.5) {
+      float sm = exp(-0.5 * (d_st / sw) * (d_st / sw)) * dust * 0.24;
+      col = mix(col, vec3(0.88, 0.90, 0.92), sm);
+    }
+    /* Пылинки / мелкие соринки на стекле */
+    float dsz = max(24.0, 38.0 * fscale);
+    vec2 dg = frag / dsz;
+    vec2 dc = floor(dg);
+    vec2 dl = fract(dg) - 0.5;
+    uint dh_i = uint(max(dc.x, 0.0)) * 374761393u ^ uint(max(dc.y, 0.0)) * 668265263u ^ (seed * 7919u);
+    if (rnd(dh_i, 19u) < dust * 0.06) {
+      vec2 off = (vec2(rnd(dh_i, 23u), rnd(dh_i, 29u)) - 0.5) * 0.65;
+      float dr = 0.025 + 0.045 * rnd(dh_i, 31u);
+      float dm = 1.0 - smoothstep(dr * 0.4, dr, length(dl - off));
+      vec3 dcol = (rnd(dh_i, 37u) > 0.35) ? vec3(0.95, 0.95, 0.94) : vec3(0.10, 0.09, 0.08);
+      col = mix(col, dcol, dm * 0.82);
+    }
+  }
+
+  /* Шум датчика сканера */
+  float sn = clamp(scan_b.z, 0.0, 1.0);
+  if (sn > 0.001) {
+    uint pid = uint(frag.x) * 1973u ^ uint(frag.y) * 9277u ^ (seed * 1664525u);
+    float yn = (rnd(pid, 41u) - 0.5) * sn * 0.09;
+    vec3 cn = vec3(rnd(pid, 43u) - 0.5, 0.0, rnd(pid, 47u) - 0.5) * sn * 0.035;
+    col += yn + cn;
+  }
+
+  /* Контраст скана и фон под перекошенным краем листа */
+  col = (col - 0.5) * clamp(scan_b.w, 0.5, 2.0) + 0.5;
+  vec2 in_b = min(p, 1.0 - p);
+  float sheet_mask = smoothstep(-0.001, 0.001, min(in_b.x, in_b.y));
+  col = mix(vec3(0.14, 0.14, 0.15), col, sheet_mask);
+
+  vec3 orig = texture(u_orig, uv).rgb;
+  col = mix(orig, col, mix_amt);
+  frag_color = vec4(clamp(col, 0.0, 1.0), 1.0);
+}
+`,
 };
 
 /**
@@ -1703,6 +2324,436 @@ if (typeof window !== 'undefined') {
   window.VHS = { SLOT_ORDER, PARAM_LAYOUT, UBO_FLOATS, DEFAULTS, PRESETS, PRESET_GROUPS, PRESET_INFO, SCAN_LINES };
 }
 
+/* Четырёхпроходной WebGL2-пайплайн «Бумага и печать»:
+   paper_field (кэш волокон/пор) → ink_press (растискивание/капилляры/просвет) →
+   scan_blur (2D-рассеяние/ореол) → paper_scan (рельеф, корешок, CIS/CCD, Linear RGB). */
+
+const PAPER_SLOT_ORDER = ['p_time', 'p_ctrl', 'paper_a', 'paper_b', 'ink_a', 'ink_b', 'plate_a', 'scan_a', 'scan_b', 'p_rsv0'];
+
+const PAPER_PARAM_LAYOUT = [
+  ['simDpi', 'p_time', 2], ['seed', 'p_time', 3],
+  ['mix', 'p_ctrl', 0], ['oneBitMode', 'p_ctrl', 1], ['gutterSide', 'p_ctrl', 2], ['colorMode', 'p_ctrl', 3],
+  ['paperTone', 'paper_a', 0], ['paperBright', 'paper_a', 1], ['fiberStrength', 'paper_a', 2], ['fiberScale', 'paper_a', 3],
+  ['grainAniso', 'paper_b', 0], ['pulpFlecks', 'paper_b', 1], ['edgeYellow', 'paper_b', 2], ['bumpLight', 'paper_b', 3],
+  ['dotGain', 'ink_a', 0], ['feather', 'ink_a', 1], ['inkDensity', 'ink_a', 2], ['inkLift', 'ink_a', 3],
+  ['pinholes', 'ink_b', 0], ['rollerSkips', 'ink_b', 1], ['inkPooling', 'ink_b', 2], ['inkHalo', 'ink_b', 3],
+  ['plateMisreg', 'plate_a', 0], ['showThrough', 'plate_a', 1], ['backOffsetX', 'plate_a', 2], ['backScale', 'plate_a', 3],
+  ['gutterShadow', 'scan_a', 0], ['gutterCurl', 'scan_a', 1], ['skew', 'scan_a', 2], ['lampVignette', 'scan_a', 3],
+  ['cisFringe', 'scan_b', 0], ['scannerDust', 'scan_b', 1], ['scanNoise', 'scan_b', 2], ['contrast', 'scan_b', 3],
+];
+
+const PAPER_UBO_FLOATS = PAPER_SLOT_ORDER.length * 4;
+
+const PAPER_DEFAULTS = {
+  mix: 1, seed: 1337, simDpi: 600, oneBitMode: 1, gutterSide: -1, colorMode: 0,
+  paperTone: 1.0, paperBright: 0.96, fiberStrength: 0.45, fiberScale: 1.0,
+  grainAniso: 0.55, pulpFlecks: 0.25, edgeYellow: 0.22, bumpLight: 0.32,
+  dotGain: 0.35, feather: 0.28, inkDensity: 1.0, inkLift: 0.08,
+  pinholes: 0.22, rollerSkips: 0.14, inkPooling: 0.18, inkHalo: 0.15,
+  plateMisreg: 0, showThrough: 0.18, backOffsetX: 0.02, backScale: 1.0,
+  gutterShadow: 0.20, gutterCurl: 0.12, skew: 0, lampVignette: 0.14,
+  cisFringe: 0.10, scannerDust: 0.12, scanNoise: 0.10, contrast: 1.04,
+};
+
+const PAPER_PRESET_DEFS = [
+  ['real', 'Журнал манги · senkashi', {
+    simDpi: 600, oneBitMode: 1, colorMode: 0, paperTone: 2.85, paperBright: 0.94,
+    fiberStrength: 0.65, fiberScale: 1.05, grainAniso: 0.72, pulpFlecks: 0.58, edgeYellow: 0.32, bumpLight: 0.38,
+    dotGain: 0.52, feather: 0.42, inkDensity: 0.98, inkLift: 0.13,
+    pinholes: 0.36, rollerSkips: 0.24, inkPooling: 0.14, inkHalo: 0.26,
+    showThrough: 0.48, gutterShadow: 0.34, gutterCurl: 0.22, skew: 0.25, lampVignette: 0.18,
+    cisFringe: 0.12, scannerDust: 0.18, scanNoise: 0.16, contrast: 1.02,
+  }, 'Тонкая дешёвая журнальная бумага (Shonen Jump / senkashi): сильный просвет оборота, вкрапления массы, растискивание и проплешины.'],
+  ['real', 'Танкобон 90-х · пожелтевший том', {
+    simDpi: 600, oneBitMode: 1, colorMode: 0, paperTone: 1.15, paperBright: 0.95,
+    fiberStrength: 0.44, fiberScale: 0.95, grainAniso: 0.55, pulpFlecks: 0.24, edgeYellow: 0.68, bumpLight: 0.28,
+    dotGain: 0.34, feather: 0.25, inkDensity: 1.02, inkLift: 0.09,
+    pinholes: 0.20, rollerSkips: 0.12, inkPooling: 0.12, inkHalo: 0.18,
+    showThrough: 0.22, gutterShadow: 0.48, gutterCurl: 0.34, skew: -0.20, lampVignette: 0.22,
+    cisFringe: 0.08, scannerDust: 0.14, scanNoise: 0.12, contrast: 1.05,
+  }, 'Классический томик манги 90-х: пожелтевшие края, заметная тень и изгиб корешка, мягкое растискивание.'],
+  ['real', 'Газетная печать · плохой прокат', {
+    simDpi: 600, oneBitMode: 1, colorMode: 0, paperTone: 2.05, paperBright: 0.92,
+    fiberStrength: 0.78, fiberScale: 1.25, grainAniso: 0.85, pulpFlecks: 0.72, edgeYellow: 0.38, bumpLight: 0.45,
+    dotGain: 0.64, feather: 0.55, inkDensity: 0.92, inkLift: 0.17,
+    pinholes: 0.48, rollerSkips: 0.56, inkPooling: 0.18, inkHalo: 0.32,
+    showThrough: 0.52, gutterShadow: 0.18, gutterCurl: 0.10, skew: 0.45, lampVignette: 0.20,
+    cisFringe: 0.14, scannerDust: 0.28, scanNoise: 0.22, contrast: 0.98,
+  }, 'Грубая газетная бумага с сухими проплешинами валика, сильным растискиванием и матовым серым чёрным.'],
+  ['real', 'Макро 2400 DPI · чистый оттиск', {
+    simDpi: 2400, oneBitMode: 1, colorMode: 0, paperTone: 0.45, paperBright: 0.98,
+    fiberStrength: 0.55, fiberScale: 0.85, grainAniso: 0.60, pulpFlecks: 0.18, edgeYellow: 0.10, bumpLight: 0.58,
+    dotGain: 0.28, feather: 0.38, inkDensity: 1.04, inkLift: 0.07,
+    pinholes: 0.34, rollerSkips: 0.08, inkPooling: 0.24, inkHalo: 0.20,
+    showThrough: 0.08, gutterShadow: 0.06, gutterCurl: 0.0, skew: 0.0, lampVignette: 0.08,
+    cisFringe: 0.14, scannerDust: 0.16, scanNoise: 0.14, contrast: 1.06,
+  }, 'Калиброван под 400% приближение: микроволокна целлюлозы, капиллярный край 1-bit растра, микропоры и CIS-кайма.'],
+  ['real', 'Макро 2400 DPI · старый оттиск', {
+    simDpi: 2400, oneBitMode: 1, colorMode: 0, paperTone: 1.55, paperBright: 0.94,
+    fiberStrength: 0.82, fiberScale: 1.0, grainAniso: 0.72, pulpFlecks: 0.48, edgeYellow: 0.34, bumpLight: 0.76,
+    dotGain: 0.48, feather: 0.52, inkDensity: 0.98, inkLift: 0.12,
+    pinholes: 0.52, rollerSkips: 0.28, inkPooling: 0.34, inkHalo: 0.44,
+    showThrough: 0.20, gutterShadow: 0.16, gutterCurl: 0.08, skew: 0.15, lampVignette: 0.14,
+    cisFringe: 0.18, scannerDust: 0.34, scanNoise: 0.20, contrast: 1.04,
+  }, 'Рыхлая бумага при 2400 DPI: выраженный рельеф под лампой сканера, потёки туши вдоль волокон, масляный ореол и поры.'],
+  ['real', 'Ксерокс / додзинси 90-х', {
+    simDpi: 600, oneBitMode: 1, colorMode: 0, paperTone: 0.25, paperBright: 0.98,
+    fiberStrength: 0.28, fiberScale: 0.9, grainAniso: 0.40, pulpFlecks: 0.10, edgeYellow: 0.08, bumpLight: 0.18,
+    dotGain: 0.46, feather: 0.18, inkDensity: 1.18, inkLift: 0.06,
+    pinholes: 0.42, rollerSkips: 0.62, inkPooling: 0.06, inkHalo: 0.05,
+    showThrough: 0.06, gutterShadow: 0.26, gutterCurl: 0.10, skew: 0.75, lampVignette: 0.16,
+    cisFringe: 0.06, scannerDust: 0.48, scanNoise: 0.24, contrast: 1.24,
+  }, 'Жёсткий копир: тонерные полосы непропечатки на плашках, пыль стекла, перекос и высокий контраст.'],
+  ['color', 'Ризограф (2 цвета · сдвиг)', {
+    simDpi: 600, oneBitMode: 0, colorMode: 1, paperTone: 0.95, paperBright: 0.96,
+    fiberStrength: 0.62, fiberScale: 1.1, grainAniso: 0.45, pulpFlecks: 0.22, edgeYellow: 0.14, bumpLight: 0.42,
+    dotGain: 0.38, feather: 0.32, inkDensity: 0.95, inkLift: 0.11,
+    pinholes: 0.34, rollerSkips: 0.22, inkPooling: 0.22, inkHalo: 0.18,
+    plateMisreg: 2.4, showThrough: 0.14, gutterShadow: 0.08, gutterCurl: 0.0, skew: 0.30, lampVignette: 0.12,
+    cisFringe: 0.08, scannerDust: 0.16, scanNoise: 0.16, contrast: 1.02,
+  }, 'Смещение цветных форм (misregistration), матовая пористая краска и фактурная бумага.'],
+  ['color', 'Старая цветная обложка · офсет', {
+    simDpi: 600, oneBitMode: 0, colorMode: 1, paperTone: 0.75, paperBright: 0.97,
+    fiberStrength: 0.30, fiberScale: 0.85, grainAniso: 0.35, pulpFlecks: 0.08, edgeYellow: 0.42, bumpLight: 0.22,
+    dotGain: 0.22, feather: 0.14, inkDensity: 1.0, inkLift: 0.06,
+    pinholes: 0.10, rollerSkips: 0.08, inkPooling: 0.10, inkHalo: 0.12,
+    plateMisreg: 1.2, showThrough: 0.04, gutterShadow: 0.22, gutterCurl: 0.12, skew: -0.15, lampVignette: 0.20,
+    cisFringe: 0.18, scannerDust: 0.16, scanNoise: 0.12, contrast: 1.04,
+  }, 'Цветной офсет 80–90-х: лёгкое смещение пластин, пожелтение краёв и мягкий скан.'],
+  ['color', 'Вставка манги · ч/б + красный', {
+    simDpi: 600, oneBitMode: 0, colorMode: 2, paperTone: 2.55, paperBright: 0.95,
+    fiberStrength: 0.58, fiberScale: 1.0, grainAniso: 0.65, pulpFlecks: 0.42, edgeYellow: 0.26, bumpLight: 0.34,
+    dotGain: 0.44, feather: 0.34, inkDensity: 1.0, inkLift: 0.11,
+    pinholes: 0.28, rollerSkips: 0.18, inkPooling: 0.16, inkHalo: 0.22,
+    plateMisreg: 1.6, showThrough: 0.36, gutterShadow: 0.28, gutterCurl: 0.18, skew: 0.20, lampVignette: 0.16,
+    cisFringe: 0.10, scannerDust: 0.18, scanNoise: 0.14, contrast: 1.04,
+  }, 'Двухцветная страница журнала манги (чёрная + красная форма) на дешёвой бумаге с просветом.'],
+  ['art', 'Тушь на акварельной бумаге', {
+    simDpi: 1200, oneBitMode: 0, colorMode: 1, paperTone: 0.85, paperBright: 0.98,
+    fiberStrength: 0.72, fiberScale: 1.55, grainAniso: 0.20, pulpFlecks: 0.14, edgeYellow: 0.12, bumpLight: 0.78,
+    dotGain: 0.24, feather: 0.48, inkDensity: 1.02, inkLift: 0.06,
+    pinholes: 0.18, rollerSkips: 0.04, inkPooling: 0.72, inkHalo: 0.28,
+    plateMisreg: 0.0, showThrough: 0.0, gutterShadow: 0.0, gutterCurl: 0.0, skew: 0.0, lampVignette: 0.10,
+    cisFringe: 0.0, scannerDust: 0.05, scanNoise: 0.06, contrast: 1.02,
+  }, 'Плотная фактурная бумага холодного прессования, краевые наплывы туши/акварели (ink pooling) и капиллярный край.'],
+  ['art', 'Затёртый фанзин · скан с переплёта', {
+    simDpi: 600, oneBitMode: 1, colorMode: 0, paperTone: 1.80, paperBright: 0.92,
+    fiberStrength: 0.68, fiberScale: 1.1, grainAniso: 0.60, pulpFlecks: 0.55, edgeYellow: 0.78, bumpLight: 0.46,
+    dotGain: 0.46, feather: 0.38, inkDensity: 0.96, inkLift: 0.14,
+    pinholes: 0.38, rollerSkips: 0.44, inkPooling: 0.20, inkHalo: 0.24,
+    showThrough: 0.40, gutterShadow: 0.74, gutterCurl: 0.55, skew: -0.75, lampVignette: 0.34,
+    cisFringe: 0.22, scannerDust: 0.52, scanNoise: 0.24, contrast: 1.08,
+  }, 'Сильно потрёпанный скан из переплёта: глубокая тень корешка, загнутый край, пыль и выцветшая бумага.'],
+  ['art', 'Без обработки', { mix: 0 }, 'Исходник без изменений.'],
+];
+
+const PAPER_PRESETS = {};
+const PAPER_PRESET_GROUPS = { real: [], color: [], art: [] };
+const PAPER_PRESET_INFO = {};
+for (const [grp, name, val, info] of PAPER_PRESET_DEFS) {
+  PAPER_PRESETS[name] = val;
+  PAPER_PRESET_GROUPS[grp].push(name);
+  PAPER_PRESET_INFO[name] = info;
+}
+
+class PaperPrint {
+  constructor(canvas, shaders) {
+    const S = shaders || (typeof SHADERS !== 'undefined' ? SHADERS : null);
+    if (!S || !S.paperField) throw new Error('Шейдеры бумаги не переданы');
+
+    const gl = canvas.getContext('webgl2', {
+      antialias: false, alpha: false, depth: false,
+      preserveDrawingBuffer: true, powerPreference: 'high-performance',
+    });
+    if (!gl) throw new Error('WebGL2 недоступен в этом браузере');
+    this.gl = gl;
+    this.canvas = canvas;
+
+    const compile = (type, src, label) => {
+      const sh = gl.createShader(type);
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+        const log = gl.getShaderInfoLog(sh) || '';
+        gl.deleteShader(sh);
+        throw new Error(label + ': ' + log);
+      }
+      return sh;
+    };
+    const link = (vs, fs, label) => {
+      const p = gl.createProgram();
+      gl.attachShader(p, vs);
+      gl.attachShader(p, fs);
+      gl.linkProgram(p);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(label + ': ' + (gl.getProgramInfoLog(p) || ''));
+      return p;
+    };
+
+    const vs = compile(gl.VERTEX_SHADER, S.vert, 'paper_vertex');
+    this.progs = {
+      field: link(vs, compile(gl.FRAGMENT_SHADER, S.paperField, 'paper_field'), 'paper_field'),
+      press: link(vs, compile(gl.FRAGMENT_SHADER, S.inkPress, 'ink_press'), 'ink_press'),
+      blur: link(vs, compile(gl.FRAGMENT_SHADER, S.scanBlur, 'scan_blur'), 'scan_blur'),
+      scan: link(vs, compile(gl.FRAGMENT_SHADER, S.paperScan, 'paper_scan'), 'paper_scan'),
+    };
+
+    this.quadBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.quadBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+    this.vao = gl.createVertexArray();
+    gl.bindVertexArray(this.vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.quadBuf);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.bindVertexArray(null);
+
+    const ubo = gl.createBuffer();
+    gl.bindBuffer(gl.UNIFORM_BUFFER, ubo);
+    gl.bufferData(gl.UNIFORM_BUFFER, PAPER_UBO_FLOATS * 4, gl.DYNAMIC_DRAW);
+    gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, ubo);
+    for (const p of Object.values(this.progs)) {
+      gl.uniformBlockBinding(p, gl.getUniformBlockIndex(p, 'PaperParams'), 0);
+    }
+    this.ubo = ubo;
+    this.data = new Float32Array(PAPER_UBO_FLOATS);
+
+    this.loc = {
+      pressSrc: gl.getUniformLocation(this.progs.press, 'u_src'),
+      pressPaper: gl.getUniformLocation(this.progs.press, 'u_paper'),
+      pressBack: gl.getUniformLocation(this.progs.press, 'u_back'),
+      blurSrc: gl.getUniformLocation(this.progs.blur, 'u_src'),
+      scanSrc: gl.getUniformLocation(this.progs.scan, 'u_src'),
+      scanPaper: gl.getUniformLocation(this.progs.scan, 'u_paper'),
+      scanBlur: gl.getUniformLocation(this.progs.scan, 'u_blur'),
+      scanOrig: gl.getUniformLocation(this.progs.scan, 'u_orig'),
+    };
+
+    this.srcTex = this._texture();
+    this.backTex = this._texture();
+    this.fieldTex = this._texture();
+    this.pressTex = this._texture();
+    this.blurTex = this._texture();
+    this.fieldFbo = this._fbo(this.fieldTex);
+    this.pressFbo = this._fbo(this.pressTex);
+    this.blurFbo = this._fbo(this.blurTex);
+
+    this.size = { w: 2, h: 2 };
+    this.half = { w: 2, h: 2 };
+    this.params = Object.assign({}, PAPER_DEFAULTS);
+    this.loaded = false;
+    this.hasBack = false;
+    this._fieldKey = '';
+  }
+
+  _texture() {
+    const gl = this.gl;
+    const t = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([255, 255, 255, 255]));
+    return t;
+  }
+
+  _fbo(tex) {
+    const gl = this.gl;
+    const f = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    return f;
+  }
+
+  _alloc(tex, w, h) {
+    const gl = this.gl;
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  }
+
+  setImage(source, maxSide) {
+    const gl = this.gl;
+    const w0 = source.width || source.naturalWidth;
+    const h0 = source.height || source.naturalHeight;
+    let w = w0, h = h0;
+    const cap = maxSide || 4096;
+    const k = Math.min(1, cap / Math.max(w, h));
+    w = Math.max(2, Math.round(w * k));
+    h = Math.max(2, Math.round(h * k));
+
+    this.size = { w, h };
+    this.half = { w: Math.max(2, Math.round(w / 2)), h: Math.max(2, Math.round(h / 2)) };
+    this.canvas.width = w;
+    this.canvas.height = h;
+
+    gl.bindTexture(gl.TEXTURE_2D, this.srcTex);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, source);
+
+    this._alloc(this.fieldTex, w, h);
+    this._alloc(this.pressTex, w, h);
+    this._alloc(this.blurTex, this.half.w, this.half.h);
+    this._fieldKey = '';
+    this.loaded = true;
+    return { width: w, height: h };
+  }
+
+  setBackImage(source) {
+    const gl = this.gl;
+    if (!source) { this.hasBack = false; return; }
+    gl.bindTexture(gl.TEXTURE_2D, this.backTex);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, source);
+    this.hasBack = true;
+  }
+
+  _pack(resW, resH) {
+    const d = this.data;
+    d.fill(0);
+    for (let i = 0; i < PAPER_PARAM_LAYOUT.length; i++) {
+      const [name, slot, field] = PAPER_PARAM_LAYOUT[i];
+      d[PAPER_SLOT_ORDER.indexOf(slot) * 4 + field] = this.params[name] ?? 0;
+    }
+    d[0] = resW;
+    d[1] = resH;
+    const R = PAPER_SLOT_ORDER.indexOf('p_rsv0') * 4;
+    d[R + 2] = this.hasBack ? 1 : 0;
+    return d;
+  }
+
+  _upload() {
+    const gl = this.gl;
+    gl.bindBuffer(gl.UNIFORM_BUFFER, this.ubo);
+    gl.bufferSubData(gl.UNIFORM_BUFFER, 0, this.data);
+  }
+
+  render() {
+    if (!this.loaded) return;
+    const gl = this.gl;
+    const R = PAPER_SLOT_ORDER.indexOf('p_rsv0') * 4;
+
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.BLEND);
+    gl.bindVertexArray(this.vao);
+
+    /* Режим 1-bit входа: NEAREST на u_src сохраняет острые точки скринтонов до печати */
+    const filt = this.params.oneBitMode >= 0.5 ? gl.NEAREST : gl.LINEAR;
+    gl.bindTexture(gl.TEXTURE_2D, this.srcTex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filt);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filt);
+
+    /* 1. Карта бумаги (кэшируется, перерисовывается только при смене параметров поля) */
+    const fk = [
+      this.size.w, this.size.h, this.params.seed, this.params.simDpi,
+      this.params.fiberScale, this.params.grainAniso, this.params.pulpFlecks,
+      this.params.pinholes, this.params.rollerSkips,
+    ].join('|');
+    this._pack(this.size.w, this.size.h);
+    this.data[R] = 1 / this.size.w;
+    this.data[R + 1] = 1 / this.size.h;
+    this._upload();
+
+    if (fk !== this._fieldKey) {
+      this._fieldKey = fk;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.fieldFbo);
+      gl.viewport(0, 0, this.size.w, this.size.h);
+      gl.useProgram(this.progs.field);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
+
+    /* 2. Перенос туши, растискивание, капилляры, поры и просвет оборота */
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.pressFbo);
+    gl.viewport(0, 0, this.size.w, this.size.h);
+    gl.useProgram(this.progs.press);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.srcTex);
+    gl.uniform1i(this.loc.pressSrc, 0);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.fieldTex);
+    gl.uniform1i(this.loc.pressPaper, 1);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, this.backTex);
+    gl.uniform1i(this.loc.pressBack, 2);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+    /* 3. 2D-рассеяние в бумаге / ореол связующего (полуразрешение) */
+    const haloRad = Math.max(0.8, 1.5 * Math.min(4, Math.max(0.5, this.params.simDpi / 600)));
+    this._pack(this.half.w, this.half.h);
+    this.data[R] = haloRad / this.half.w;
+    this.data[R + 1] = haloRad / this.half.h;
+    this._upload();
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.blurFbo);
+    gl.viewport(0, 0, this.half.w, this.half.h);
+    gl.useProgram(this.progs.blur);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.pressTex);
+    gl.uniform1i(this.loc.blurSrc, 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+    /* 4. Финальный скан в Linear RGB (бумага, рельеф, корешок, CIS/CCD, шум) */
+    this._pack(this.size.w, this.size.h);
+    this.data[R] = 1 / this.size.w;
+    this.data[R + 1] = 1 / this.size.h;
+    this._upload();
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, this.size.w, this.size.h);
+    gl.useProgram(this.progs.scan);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.pressTex);
+    gl.uniform1i(this.loc.scanSrc, 0);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.fieldTex);
+    gl.uniform1i(this.loc.scanPaper, 1);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, this.blurTex);
+    gl.uniform1i(this.loc.scanBlur, 2);
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(gl.TEXTURE_2D, this.srcTex);
+    gl.uniform1i(this.loc.scanOrig, 3);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
+  toBlob(type, quality) {
+    this.render();
+    return new Promise((resolve) => this.canvas.toBlob(resolve, type || 'image/png', quality));
+  }
+
+  dispose() {
+    const gl = this.gl;
+    if (!gl || this.disposed) return;
+    this.disposed = true;
+    this.loaded = false;
+    for (const t of [this.srcTex, this.backTex, this.fieldTex, this.pressTex, this.blurTex]) gl.deleteTexture(t);
+    for (const f of [this.fieldFbo, this.pressFbo, this.blurFbo]) gl.deleteFramebuffer(f);
+    for (const p of Object.values(this.progs)) gl.deleteProgram(p);
+    gl.deleteBuffer(this.quadBuf);
+    gl.deleteBuffer(this.ubo);
+    gl.deleteVertexArray(this.vao);
+    const ext = gl.getExtension('WEBGL_lose_context');
+    if (ext) ext.loseContext();
+    this.canvas.width = 2;
+    this.canvas.height = 2;
+  }
+}
+
+if (typeof window !== 'undefined') {
+  window.PaperPrint = PaperPrint;
+  window.PAPER = {
+    SLOT_ORDER: PAPER_SLOT_ORDER,
+    PARAM_LAYOUT: PAPER_PARAM_LAYOUT,
+    UBO_FLOATS: PAPER_UBO_FLOATS,
+    DEFAULTS: PAPER_DEFAULTS,
+    PRESETS: PAPER_PRESETS,
+    PRESET_GROUPS: PAPER_PRESET_GROUPS,
+    PRESET_INFO: PAPER_PRESET_INFO,
+  };
+}
+
 /* Демо-сцена: рисуем «кадр аниме» в canvas 2D и отдаём как источник */
 (function () {
   function demo() {
@@ -1824,30 +2875,144 @@ if (typeof window !== 'undefined') {
 
     return c;
   }
+
+  /* 1-bit манга-демо: скринтоны 45°, чёрные плашки, спидлайны, контур и облачко */
+  function demoManga() {
+    const W = 960, H = 1280;
+    const c = document.createElement('canvas');
+    c.width = W; c.height = H;
+    const g = c.getContext('2d');
+    g.fillStyle = '#fff';
+    g.fillRect(0, 0, W, H);
+
+    /* Рамки двух кадров манги */
+    const drawFrame = (x, y, w, h, fn) => {
+      g.save();
+      g.beginPath(); g.rect(x, y, w, h); g.clip();
+      fn(x, y, w, h);
+      g.restore();
+      g.strokeStyle = '#000'; g.lineWidth = 5;
+      g.strokeRect(x, y, w, h);
+    };
+
+    /* Полутоновый скринтон под 45° */
+    const toneRect = (x, y, w, h, step, rRatio) => {
+      g.fillStyle = '#000';
+      const s2 = step * 0.5;
+      for (let py = y - step; py < y + h + step; py += step) {
+        for (let px = x - step; px < x + w + step; px += step) {
+          g.beginPath(); g.arc(px, py, step * rRatio, 0, 6.284); g.fill();
+          g.beginPath(); g.arc(px + s2, py + s2, step * rRatio, 0, 6.284); g.fill();
+        }
+      }
+    };
+
+    /* Верхний кадр: небо со скринтоном, спидлайны, силуэт и плашка */
+    drawFrame(64, 64, 832, 620, (x, y, w, h) => {
+      toneRect(x, y, w, 240, 8, 0.17);
+      toneRect(x, y + 240, w, 180, 6, 0.25);
+      /* Спидлайны к центру */
+      const cx = x + w * 0.62, cy = y + h * 0.44;
+      g.strokeStyle = '#000';
+      for (let i = 0; i < 96; i++) {
+        const a = (i / 96) * 6.283185;
+        const r0 = 155 + (i % 5) * 18;
+        g.lineWidth = (i % 3 === 0) ? 3.2 : 1.4;
+        g.beginPath();
+        g.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0);
+        g.lineTo(cx + Math.cos(a) * 680, cy + Math.sin(a) * 680);
+        g.stroke();
+      }
+      /* Сплошная чёрная заливка-силуэт (тест pinholes / inkPooling) */
+      g.fillStyle = '#000';
+      g.beginPath();
+      g.moveTo(x + 90, y + h);
+      g.bezierCurveTo(x + 120, y + 360, x + 230, y + 250, x + 310, y + 230);
+      g.bezierCurveTo(x + 390, y + 210, x + 460, y + 310, x + 490, y + h);
+      g.closePath(); g.fill();
+      /* Белое облако диалога с тушевым текстом */
+      g.fillStyle = '#fff'; g.strokeStyle = '#000'; g.lineWidth = 4;
+      g.beginPath(); g.ellipse(x + 670, y + 150, 128, 84, 0, 0, 6.284); g.fill(); g.stroke();
+      g.fillStyle = '#000'; g.font = 'bold 28px Georgia, serif'; g.textAlign = 'center';
+      g.fillText('2400 DPI', x + 670, y + 144);
+      g.font = 'bold 22px Segoe UI, sans-serif';
+      g.fillText('1-bit тест!', x + 670, y + 178);
+    });
+
+    /* Нижний левый кадр: градации скринтонов (для оценки dotGain на 400%) */
+    drawFrame(64, 716, 400, 496, (x, y, w, h) => {
+      toneRect(x, y, w, 120, 10, 0.14);
+      toneRect(x, y + 120, w, 120, 8, 0.22);
+      toneRect(x, y + 240, w, 120, 6, 0.30);
+      g.fillStyle = '#000'; g.fillRect(x, y + 360, w, h - 360);
+      g.fillStyle = '#fff'; g.font = 'bold 22px Consolas, monospace'; g.textAlign = 'left';
+      g.fillText('TONE 60-85 LPI', x + 20, y + 430);
+    });
+
+    /* Нижний правый кадр: тонкая штриховка пером */
+    drawFrame(496, 716, 400, 496, (x, y, w, h) => {
+      g.strokeStyle = '#000';
+      for (let i = 0; i < 60; i++) {
+        g.lineWidth = (i % 4 === 0) ? 2.5 : 1.1;
+        g.beginPath(); g.moveTo(x + i * 9, y); g.lineTo(x + i * 9 - 140, y + h); g.stroke();
+      }
+      g.fillStyle = '#fff'; g.fillRect(x + 50, y + 170, 300, 150);
+      g.strokeStyle = '#000'; g.lineWidth = 4; g.strokeRect(x + 50, y + 170, 300, 150);
+      g.fillStyle = '#000'; g.font = 'bold 26px Consolas, monospace'; g.textAlign = 'center';
+      g.fillText('INK & PAPER', x + 200, y + 240);
+      g.font = '18px Consolas, monospace';
+      g.fillText('600 / 2400 DPI', x + 200, y + 276);
+    });
+
+    /* Жёсткий 1-bit порог (чистые 0 и 255 без полутонов антиалиасинга) */
+    const id = g.getImageData(0, 0, W, H);
+    const d = id.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const v = d[i] < 128 ? 0 : 255;
+      d[i] = v; d[i + 1] = v; d[i + 2] = v; d[i + 3] = 255;
+    }
+    g.putImageData(id, 0, 0);
+    return c;
+  }
+
   window.__demoFrame = demo;
+  window.__demoMangaFrame = demoManga;
 })();
 
-/* Интерфейс прототипа: загрузка, пресеты, слайдеры по стадиям, экспорт PNG */
+/* Интерфейс приложения: вкладки «VHS / CRT» и «Бумага и печать», пресеты,
+   слайдеры, зум до 400% с панорамированием, шторка, OSD, WebM и пакетный ZIP. */
 (function () {
   const $ = (s) => document.querySelector(s);
   const err = $('#err');
   const imeta = $('#imeta');
   const canvas = $('#view');
+  const paperCanvas = $('#paper-view');
   const empty = $('#empty');
+  const drop = $('#drop');
+  const stage = $('#stage');
+  const cwrap = $('#cwrap');
+  const origView = $('#orig-view');
 
   let app;
+  let paperApp;
   try {
     app = new VhsCrt(canvas);
+    paperApp = new PaperPrint(paperCanvas);
   } catch (e) {
     err.textContent = String(e.message || e);
     return;
   }
 
   const P = app.params;
+  const PP = paperApp.params;
+  let activeTab = 'vhs';
   let animating = false;
   let raf = 0;
 
-  const CONTROLS = {
+  const activeEngine = () => (activeTab === 'paper' ? paperApp : app);
+  const activeParams = () => (activeTab === 'paper' ? PP : P);
+
+  const VHS_CONTROLS = {
     common: [
       ['mix', 'Интенсивность', 0, 1, 0.01],
       ['seed', 'Зонд шума', 0, 99999, 1],
@@ -1902,22 +3067,69 @@ if (typeof window !== 'undefined') {
     ],
   };
 
+  const PAPER_CONTROLS = {
+    common: [
+      ['mix', 'Интенсивность', 0, 1, 0.01],
+      ['seed', 'Зонд бумаги', 0, 99999, 1],
+      ['colorMode', 'Цветность (0 ч/б · 1 цвет · 2 дуотон)', 0, 2, 1],
+    ],
+    paper: [
+      ['paperTone', 'Тон (0 бел · 1 крем · 2 газ · 3 senkashi)', 0, 3, 0.05],
+      ['paperBright', 'Светлота бумаги', 0.65, 1.0, 0.01],
+      ['fiberStrength', 'Фактура волокон', 0, 1, 0.01],
+      ['fiberScale', 'Масштаб волокон', 0.4, 3.0, 0.05],
+      ['grainAniso', 'Направленность волокон', 0, 1, 0.01],
+      ['pulpFlecks', 'Вкрапления древесной массы', 0, 1, 0.01],
+      ['edgeYellow', 'Пожелтение краёв листа', 0, 1, 0.01],
+      ['bumpLight', 'Рельеф под лампой сканера', 0, 1, 0.01],
+    ],
+    ink: [
+      ['dotGain', 'Растискивание растра (dot gain)', 0, 1, 0.01],
+      ['feather', 'Капиллярные потёки по волокнам', 0, 1, 0.01],
+      ['inkDensity', 'Насыщенность туши', 0.5, 1.3, 0.01],
+      ['inkLift', 'Матовый чёрный (подъём)', 0, 0.25, 0.005],
+      ['pinholes', 'Микропоры на заливках (pinholes)', 0, 1, 0.01],
+      ['rollerSkips', 'Проплешины и полосы валика', 0, 1, 0.01],
+      ['inkPooling', 'Краевой наплыв пигмента (pooling)', 0, 1, 0.01],
+      ['inkHalo', 'Масляный ореол туши', 0, 1, 0.01],
+    ],
+    plate: [
+      ['plateMisreg', 'Сдвиг цветных форм (px)', 0, 4, 0.1],
+      ['showThrough', 'Просвет обратной стороны', 0, 1, 0.01],
+      ['backOffsetX', 'Сдвиг оборота по X', -0.2, 0.2, 0.005],
+      ['backScale', 'Масштаб оборота', 0.9, 1.1, 0.005],
+    ],
+    scan: [
+      ['gutterSide', 'Сторона корешка (−1 лев · 0 обе · +1 прав)', -1, 1, 1],
+      ['gutterShadow', 'Тень корешка переплёта', 0, 1, 0.01],
+      ['gutterCurl', 'Изгиб страницы у корешка', 0, 1, 0.01],
+      ['skew', 'Перекос листа (°)', -1.5, 1.5, 0.05],
+      ['lampVignette', 'Неравномерность лампы сканера', 0, 1, 0.01],
+      ['cisFringe', 'Цветовая кайма CIS-датчика', 0, 1, 0.01],
+      ['scannerDust', 'Пыль и полоса стекла сканера', 0, 1, 0.01],
+      ['scanNoise', 'Шум датчика сканера', 0, 1, 0.01],
+      ['contrast', 'Контраст скана', 0.7, 1.5, 0.01],
+    ],
+  };
+
   const fmt = (v, step) => (step >= 1 ? String(Math.round(v)) : v.toFixed(step < 0.01 ? 3 : 2));
 
-  function makeSlider(host, name, label, min, max, step) {
+  function makeSlider(host, tab, paramsObj, name, label, min, max, step) {
     const wrap = document.createElement('div');
     wrap.className = 'slider';
+    wrap.dataset.tab = tab;
+    wrap.dataset.param = name;
     const row = document.createElement('div');
     row.className = 'lbl';
     const l = document.createElement('span');
     l.textContent = label;
     const v = document.createElement('span');
-    v.textContent = fmt(P[name], step);
+    v.textContent = fmt(paramsObj[name], step);
     row.append(l, v);
     const inp = document.createElement('input');
     inp.type = 'range';
     inp.min = min; inp.max = max; inp.step = step;
-    inp.value = P[name];
+    inp.value = paramsObj[name];
     inp.setAttribute('aria-label', label);
     inp.addEventListener('input', () => {
       if (name === 'mix' && comparing) {
@@ -1925,50 +3137,85 @@ if (typeof window !== 'undefined') {
         cmpBtn.classList.remove('active');
         cmpBtn.textContent = 'Сравнить: до';
       }
-      P[name] = parseFloat(inp.value);
-      v.textContent = fmt(P[name], step);
+      paramsObj[name] = parseFloat(inp.value);
+      v.textContent = fmt(paramsObj[name], step);
       schedule();
     });
-    wrap.dataset.param = name;
     wrap.append(row, inp);
     host.append(wrap);
   }
 
-  rows(CONTROLS.common, '#s-common');
-  rows(CONTROLS.color, '#s-color');
-  rows(CONTROLS.tape, '#s-tape');
-  rows(CONTROLS.crt, '#s-crt');
-  rows(CONTROLS.glow, '#s-glow');
-
-  function rows(list, sel) {
+  function buildRows(list, sel, tab, paramsObj) {
     const host = $(sel);
-    for (const [name, label, min, max, step] of list) makeSlider(host, name, label, min, max, step);
+    for (const [name, label, min, max, step] of list) makeSlider(host, tab, paramsObj, name, label, min, max, step);
   }
 
-  function syncSliders() {
-    document.querySelectorAll('.slider').forEach((el) => {
-      const name = el.dataset.param;
-      const inp = el.querySelector('input');
-      inp.value = P[name];
-      el.querySelector('.lbl span:last-child').textContent =
-        fmt(P[name], parseFloat(inp.step));
-    });
-    syncCs();
-  }
+  buildRows(VHS_CONTROLS.common, '#s-common', 'vhs', P);
+  buildRows(VHS_CONTROLS.color, '#s-color', 'vhs', P);
+  buildRows(VHS_CONTROLS.tape, '#s-tape', 'vhs', P);
+  buildRows(VHS_CONTROLS.crt, '#s-crt', 'vhs', P);
+  buildRows(VHS_CONTROLS.glow, '#s-glow', 'vhs', P);
 
-  /* Переключатель BT.601 / BT.709 (g_ctrl.z) */
+  buildRows(PAPER_CONTROLS.common, '#p-common', 'paper', PP);
+  buildRows(PAPER_CONTROLS.paper, '#p-paper', 'paper', PP);
+  buildRows(PAPER_CONTROLS.ink, '#p-ink', 'paper', PP);
+  buildRows(PAPER_CONTROLS.plate, '#p-plate', 'paper', PP);
+  buildRows(PAPER_CONTROLS.scan, '#p-scan', 'paper', PP);
+
   const csBtn = $('#cs');
   function syncCs() {
     const on = P.colorSpace >= 0.5;
     csBtn.textContent = 'Цвет: ' + (on ? 'BT.709' : 'BT.601');
     csBtn.classList.toggle('active', on);
   }
+
+  const pDpiBtn = $('#p-dpi');
+  const p1BitBtn = $('#p-1bit');
+  const DPI_STEPS = [300, 600, 1200, 2400];
+  function syncPaperButtons() {
+    if (pDpiBtn) {
+      pDpiBtn.textContent = 'DPI: ' + Math.round(PP.simDpi);
+      pDpiBtn.classList.toggle('active', PP.simDpi >= 2000);
+    }
+    if (p1BitBtn) {
+      const on = PP.oneBitMode >= 0.5;
+      p1BitBtn.textContent = '1-bit: ' + (on ? 'вкл' : 'выкл');
+      p1BitBtn.classList.toggle('active', on);
+    }
+  }
+
+  function syncSliders() {
+    document.querySelectorAll('.slider').forEach((el) => {
+      const name = el.dataset.param;
+      const obj = el.dataset.tab === 'paper' ? PP : P;
+      const inp = el.querySelector('input');
+      inp.value = obj[name];
+      el.querySelector('.lbl span:last-child').textContent = fmt(obj[name], parseFloat(inp.step));
+    });
+    syncCs();
+    syncPaperButtons();
+  }
+
   csBtn.addEventListener('click', () => {
     P.colorSpace = P.colorSpace >= 0.5 ? 0 : 1;
     syncCs();
     schedule();
   });
 
+  pDpiBtn?.addEventListener('click', () => {
+    const idx = DPI_STEPS.findIndex((d) => d >= PP.simDpi - 1);
+    PP.simDpi = DPI_STEPS[(idx + 1) % DPI_STEPS.length];
+    syncPaperButtons();
+    schedule();
+  });
+
+  p1BitBtn?.addEventListener('click', () => {
+    PP.oneBitMode = PP.oneBitMode >= 0.5 ? 0 : 1;
+    syncPaperButtons();
+    schedule();
+  });
+
+  /* Пресеты VHS / CRT */
   const presetBox = $('#presets');
   const GROUP_TITLES = { real: 'Реальные режимы (по ТВЛ и стандарту)', anime: 'Старое аниме (плёнка + композит)', art: 'Художественные' };
   for (const group of ['real', 'anime', 'art']) {
@@ -1982,14 +3229,34 @@ if (typeof window !== 'undefined') {
       b.textContent = name;
       if (PRESET_INFO[name]) b.title = PRESET_INFO[name];
       b.addEventListener('click', () => {
-        applyPreset(name);
+        applyVhsPreset(name);
         presetBox.querySelectorAll('button').forEach((x) => x.classList.toggle('active', x === b));
       });
       presetBox.append(b);
     }
   }
 
-  /* Стандарт развёртки: число видимых линий в поле (NTSC 240, PAL 288) */
+  /* Пресеты «Бумага и печать» */
+  const paperPresetBox = $('#p-presets');
+  const PAPER_TITLES = { real: 'Реальная печать и макро-скан 2400 DPI', color: 'Цвет и дуотон', art: 'Художественная бумага' };
+  for (const group of ['real', 'color', 'art']) {
+    const h = document.createElement('div');
+    h.className = 'sub';
+    h.textContent = PAPER_TITLES[group];
+    paperPresetBox.append(h);
+    for (const name of PAPER_PRESET_GROUPS[group]) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = name;
+      if (PAPER_PRESET_INFO[name]) b.title = PAPER_PRESET_INFO[name];
+      b.addEventListener('click', () => {
+        applyPaperPreset(name);
+        paperPresetBox.querySelectorAll('button').forEach((x) => x.classList.toggle('active', x === b));
+      });
+      paperPresetBox.append(b);
+    }
+  }
+
   let std = 'NTSC';
   const stdBtn = $('#std');
   function syncStd() {
@@ -2004,22 +3271,23 @@ if (typeof window !== 'undefined') {
     schedule();
   });
 
-  /* Переключатель «До / После» (оригинал без сброса параметров) */
+  /* Переключатель «До / После» (для активной вкладки) */
   let comparing = false;
-  let savedMix = P.mix;
+  let savedMix = 1;
   const cmpBtn = $('#compare');
   function setCompare(on) {
     if (on === comparing) return;
     comparing = on;
+    const par = activeParams();
     if (on) {
-      savedMix = P.mix;
-      P.mix = 0;
+      savedMix = par.mix;
+      par.mix = 0;
     } else {
-      P.mix = savedMix;
+      par.mix = savedMix;
     }
     cmpBtn.classList.toggle('active', comparing);
     cmpBtn.textContent = comparing ? 'Показан оригинал' : 'Сравнить: до';
-    app.render();
+    activeEngine().render();
   }
   cmpBtn.addEventListener('click', () => setCompare(!comparing));
   document.addEventListener('keydown', (e) => {
@@ -2034,45 +3302,52 @@ if (typeof window !== 'undefined') {
     if (e.code === 'Space' && comparing) setCompare(false);
   });
 
-  function applyPreset(name) {
+  function applyVhsPreset(name) {
     if (comparing) setCompare(false);
     const seed = P.seed;
     const cs = P.colorSpace;
     const savedTime = P.time;
     Object.assign(P, DEFAULTS);
     Object.assign(P, PRESETS[name]);
-    if (PRESET_GROUPS.real.includes(name) || PRESET_GROUPS.anime.includes(name)) P.scanCount = SCAN_LINES[std]; /* реальные режимы следуют стандарту */
-    P.seed = seed; /* смена пресета не должна менять рисунок шума */
-    P.colorSpace = cs; /* и выбранное цветовое пространство (R2) */
-    P.time = savedTime; /* сохраняем остановленный момент анимации */
+    if (PRESET_GROUPS.real.includes(name) || PRESET_GROUPS.anime.includes(name)) P.scanCount = SCAN_LINES[std];
+    P.seed = seed;
+    P.colorSpace = cs;
+    P.time = savedTime;
+    syncSliders();
+    schedule();
+  }
+
+  function applyPaperPreset(name) {
+    if (comparing) setCompare(false);
+    const seed = PP.seed;
+    Object.assign(PP, PAPER_DEFAULTS);
+    Object.assign(PP, PAPER_PRESETS[name]);
+    PP.seed = seed;
     syncSliders();
     schedule();
   }
 
   let pending = 0;
   function schedule() {
-    if (animating) return;
+    if (activeTab === 'vhs' && animating) return;
     if (pending) return;
     pending = requestAnimationFrame(() => {
       pending = 0;
-      app.render();
+      activeEngine().render();
     });
   }
 
-  const drop = $('#drop');
-  const stage = $('#stage');
-  const cwrap = $('#cwrap');
-  const origView = $('#orig-view');
   const osdOn = $('#osd-on');
   const osdMode = $('#osd-mode');
   const osdRight = $('#osd-right');
   const osdDate = $('#osd-date');
 
   let currentSource = null;
+  let userLoaded = false;
+  let backSource = null;
   let exporter = null;
 
-  /* Компоновка исходника с VHS OSD-оверлеем (до шейдеров, чтобы текст прошёл весь тракт) */
-  function composeSource(source) {
+  function composeVhsSource(source) {
     if (!source || !osdOn || !osdOn.checked) return source;
     const w0 = source.width || source.naturalWidth;
     const h0 = source.height || source.naturalHeight;
@@ -2105,8 +3380,7 @@ if (typeof window !== 'undefined') {
     const modeTxt = osdMode.value;
     if (modeTxt === 'REC ●') {
       drawOsd('REC ', padX, padY, 'left', '#e6ffe8');
-      const rw = g.measureText('REC ').width;
-      drawOsd('●', padX + rw, padY, 'left', '#ff4040');
+      drawOsd('●', padX + g.measureText('REC ').width, padY, 'left', '#ff4040');
     } else {
       drawOsd(modeTxt, padX, padY, 'left', '#e6ffe8');
     }
@@ -2117,47 +3391,78 @@ if (typeof window !== 'undefined') {
   }
 
   function showImage() {
+    const eng = activeEngine();
     empty.classList.remove('show');
-    imeta.textContent = app.size.w + ' × ' + app.size.h + ' px';
-    stage.style.setProperty('--cw', app.size.w + 'px');
-    stage.style.setProperty('--ch', app.size.h + 'px');
+    imeta.textContent = eng.size.w + ' × ' + eng.size.h + ' px';
+    stage.style.setProperty('--cw', eng.size.w + 'px');
+    stage.style.setProperty('--ch', eng.size.h + 'px');
     if (origView && currentSource) {
-      origView.width = app.size.w;
-      origView.height = app.size.h;
+      origView.width = eng.size.w;
+      origView.height = eng.size.h;
       const og = origView.getContext('2d');
       og.clearRect(0, 0, origView.width, origView.height);
       og.drawImage(currentSource, 0, 0, origView.width, origView.height);
     }
-    /* R10: первый кадр — синхронно (rAF не срабатывает в скрытой вкладке) */
     if (pending) { cancelAnimationFrame(pending); pending = 0; }
-    app.render();
+    eng.render();
   }
 
-  function refreshSource() {
-    if (!currentSource) return;
-    app.setImage(composeSource(currentSource), 1920);
-    showImage();
-  }
-
-  function loadSource(source) {
+  function loadSource(source, isUser) {
     try {
       err.textContent = '';
       currentSource = source;
-      app.setImage(composeSource(source), 1920);
+      if (typeof isUser === 'boolean') userLoaded = isUser;
+      if (activeTab === 'paper') {
+        paperApp.setImage(source, 2400);
+      } else {
+        app.setImage(composeVhsSource(source), 1920);
+      }
       showImage();
     } catch (e) {
       err.textContent = String(e.message || e);
     }
   }
 
+  function refreshVhsSource() {
+    if (!currentSource || activeTab !== 'vhs') return;
+    app.setImage(composeVhsSource(currentSource), 1920);
+    showImage();
+  }
+
   [osdOn, osdMode, osdRight, osdDate].forEach((el) => {
     if (!el) return;
-    el.addEventListener(el.type === 'text' ? 'input' : 'change', refreshSource);
+    el.addEventListener(el.type === 'text' ? 'input' : 'change', refreshVhsSource);
   });
 
-  /* Зум холста: Вписать -> 100% -> 200% */
+  /* Переключение вкладок: VHS / CRT | Бумага и печать */
+  const tabVhsBtn = $('#tab-vhs');
+  const tabPaperBtn = $('#tab-paper');
+  function switchTab(next) {
+    if (next === activeTab) return;
+    if (comparing) setCompare(false);
+    if (activeTab === 'vhs' && animating) $('#anim').click();
+    activeTab = next;
+    document.body.dataset.tab = activeTab;
+    tabVhsBtn.classList.toggle('active', activeTab === 'vhs');
+    tabVhsBtn.setAttribute('aria-selected', String(activeTab === 'vhs'));
+    tabPaperBtn.classList.toggle('active', activeTab === 'paper');
+    tabPaperBtn.setAttribute('aria-selected', String(activeTab === 'paper'));
+    const src = userLoaded && currentSource
+      ? currentSource
+      : (activeTab === 'paper' ? window.__demoMangaFrame() : window.__demoFrame());
+    loadSource(src);
+  }
+  tabVhsBtn.addEventListener('click', () => switchTab('vhs'));
+  tabPaperBtn.addEventListener('click', () => switchTab('paper'));
+
+  /* Зум холста: Вписать -> 100% -> 200% -> 400% + перетаскивание сцены */
   const zoomBtn = $('#zoom');
-  const ZOOM_MODES = [['fit', 'Масштаб: вписать'], ['100', 'Масштаб: 100%'], ['200', 'Масштаб: 200%']];
+  const ZOOM_MODES = [
+    ['fit', 'Масштаб: вписать'],
+    ['100', 'Масштаб: 100%'],
+    ['200', 'Масштаб: 200%'],
+    ['400', 'Масштаб: 400%'],
+  ];
   let zoomIdx = 0;
   if (zoomBtn) {
     zoomBtn.addEventListener('click', () => {
@@ -2166,10 +3471,28 @@ if (typeof window !== 'undefined') {
       stage.classList.toggle('zoomed', mode !== 'fit');
       stage.classList.toggle('zoom-100', mode === '100');
       stage.classList.toggle('zoom-200', mode === '200');
+      stage.classList.toggle('zoom-400', mode === '400');
       zoomBtn.textContent = label;
       zoomBtn.classList.toggle('active', mode !== 'fit');
     });
   }
+
+  /* Панорамирование сцены мышью при зуме (когда шторка выключена) */
+  let panState = null;
+  stage.addEventListener('pointerdown', (e) => {
+    if (!stage.classList.contains('zoomed') || cwrap.classList.contains('split-on')) return;
+    panState = { id: e.pointerId, x: e.clientX, y: e.clientY, sl: stage.scrollLeft, st: stage.scrollTop };
+    stage.classList.add('panning');
+    stage.setPointerCapture(e.pointerId);
+  });
+  stage.addEventListener('pointermove', (e) => {
+    if (!panState) return;
+    stage.scrollLeft = panState.sl - (e.clientX - panState.x);
+    stage.scrollTop = panState.st - (e.clientY - panState.y);
+  });
+  const endPan = () => { panState = null; stage.classList.remove('panning'); };
+  stage.addEventListener('pointerup', endPan);
+  stage.addEventListener('pointercancel', endPan);
 
   /* Интерактивная шторка До / После на холсте */
   const splitBtn = $('#split');
@@ -2199,62 +3522,77 @@ if (typeof window !== 'undefined') {
     cwrap.addEventListener('pointercancel', endDrag);
   }
 
-  /* Сохранение / загрузка своего пресета (JSON) */
-  const presetMsg = $('#preset-msg');
-  function flashPresetMsg(txt) {
-    if (!presetMsg) return;
-    presetMsg.textContent = txt;
-    setTimeout(() => { if (presetMsg.textContent === txt) presetMsg.textContent = ''; }, 1800);
+  /* Сохранение / загрузка пресетов JSON для обеих вкладок */
+  function flashMsg(el, txt) {
+    if (!el) return;
+    el.textContent = txt;
+    setTimeout(() => { if (el.textContent === txt) el.textContent = ''; }, 1800);
   }
-  function exportPresetJson() {
-    const out = { std };
+  function exportPresetJson(tab) {
+    const t = tab || activeTab;
+    if (t === 'paper') {
+      const out = { mode: 'paper' };
+      for (const k of Object.keys(PAPER_DEFAULTS)) out[k] = +Number(PP[k]).toFixed(4);
+      return JSON.stringify(out);
+    }
+    const out = { mode: 'vhs', std };
     for (const k of Object.keys(DEFAULTS)) {
       if (k !== 'time') out[k] = +Number(P[k]).toFixed(4);
     }
     return JSON.stringify(out);
   }
-  function importPresetJson(raw) {
+  function importPresetJson(raw, tab) {
     const obj = JSON.parse(raw);
     if (!obj || typeof obj !== 'object') throw new Error('Ожидался JSON-объект');
     if (comparing) setCompare(false);
-    for (const k of Object.keys(DEFAULTS)) {
-      if (k !== 'time' && typeof obj[k] === 'number' && Number.isFinite(obj[k])) P[k] = obj[k];
+    const t = tab || (obj.mode === 'paper' ? 'paper' : activeTab);
+    if (t === 'paper') {
+      for (const k of Object.keys(PAPER_DEFAULTS)) {
+        if (typeof obj[k] === 'number' && Number.isFinite(obj[k])) PP[k] = obj[k];
+      }
+      paperPresetBox.querySelectorAll('button').forEach((x) => x.classList.remove('active'));
+    } else {
+      for (const k of Object.keys(DEFAULTS)) {
+        if (k !== 'time' && typeof obj[k] === 'number' && Number.isFinite(obj[k])) P[k] = obj[k];
+      }
+      if (obj.std === 'PAL' || obj.std === 'NTSC') { std = obj.std; syncStd(); }
+      presetBox.querySelectorAll('button').forEach((x) => x.classList.remove('active'));
     }
-    if (obj.std === 'PAL' || obj.std === 'NTSC') {
-      std = obj.std;
-      syncStd();
-    }
-    presetBox.querySelectorAll('button').forEach((x) => x.classList.remove('active'));
     syncSliders();
     schedule();
   }
-  $('#preset-copy')?.addEventListener('click', async () => {
-    const json = exportPresetJson();
+  async function copyPreset(tab, msgEl) {
+    const json = exportPresetJson(tab);
     try {
       if (navigator.clipboard && navigator.clipboard.writeText) {
         await navigator.clipboard.writeText(json);
-        flashPresetMsg('Скопировано ✓');
+        flashMsg(msgEl, 'Скопировано ✓');
         return;
       }
     } catch { /* fallback below */ }
     window.prompt('Скопируйте JSON пресета:', json);
-  });
-  $('#preset-load')?.addEventListener('click', () => {
+  }
+  function loadPresetPrompt(tab, msgEl) {
     const raw = window.prompt('Вставьте JSON пресета:');
     if (!raw) return;
     try {
       err.textContent = '';
-      importPresetJson(raw);
-      flashPresetMsg('Загружено ✓');
+      importPresetJson(raw, tab);
+      flashMsg(msgEl, 'Загружено ✓');
     } catch (ex) {
       err.textContent = 'Неверный JSON пресета: ' + (ex.message || ex);
     }
-  });
+  }
+  $('#preset-copy')?.addEventListener('click', () => copyPreset('vhs', $('#preset-msg')));
+  $('#preset-load')?.addEventListener('click', () => loadPresetPrompt('vhs', $('#preset-msg')));
+  $('#p-preset-copy')?.addEventListener('click', () => copyPreset('paper', $('#p-preset-msg')));
+  $('#p-preset-load')?.addEventListener('click', () => loadPresetPrompt('paper', $('#p-preset-msg')));
 
+  /* Загрузка файлов и оборота листа */
   $('#pick').addEventListener('click', () => $('#file').click());
   $('#file').addEventListener('change', (e) => {
     const f = e.target.files && e.target.files[0];
-    e.target.value = ''; /* R6: повторный выбор того же файла снова даёт change */
+    e.target.value = '';
     if (f) loadFile(f);
   });
 
@@ -2262,30 +3600,73 @@ if (typeof window !== 'undefined') {
     err.textContent = '';
     const url = URL.createObjectURL(file);
     const img = new Image();
-    img.onload = () => { loadSource(img); URL.revokeObjectURL(url); };
+    img.onload = () => { loadSource(img, true); URL.revokeObjectURL(url); };
     img.onerror = () => { err.textContent = 'Не удалось прочитать файл как изображение'; URL.revokeObjectURL(url); };
     img.src = url;
   }
 
-  $('#demo').addEventListener('click', () => loadSource(window.__demoFrame()));
+  const pBackBtn = $('#p-back');
+  const backFileInput = $('#back-file');
+  pBackBtn?.addEventListener('click', () => {
+    if (backSource) {
+      backSource = null;
+      paperApp.setBackImage(null);
+      pBackBtn.textContent = 'Оборот';
+      pBackBtn.classList.remove('active');
+      schedule();
+      return;
+    }
+    backFileInput?.click();
+  });
+  backFileInput?.addEventListener('change', (e) => {
+    const f = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    const url = URL.createObjectURL(f);
+    const img = new Image();
+    img.onload = () => {
+      backSource = img;
+      paperApp.setBackImage(img);
+      pBackBtn.textContent = 'Оборот ✓';
+      pBackBtn.classList.add('active');
+      URL.revokeObjectURL(url);
+      schedule();
+    };
+    img.onerror = () => { err.textContent = 'Не удалось прочитать оборотный лист'; URL.revokeObjectURL(url); };
+    img.src = url;
+  });
+
+  $('#demo').addEventListener('click', () => {
+    loadSource(activeTab === 'paper' ? window.__demoMangaFrame() : window.__demoFrame(), false);
+  });
+
   $('#reset').addEventListener('click', () => {
     if (comparing) setCompare(false);
-    if (animating) {
-      animating = false;
-      cancelAnimationFrame(raf);
-      $('#anim').classList.remove('active');
+    if (activeTab === 'paper') {
+      Object.assign(PP, PAPER_DEFAULTS);
+      backSource = null;
+      paperApp.setBackImage(null);
+      if (pBackBtn) { pBackBtn.textContent = 'Оборот'; pBackBtn.classList.remove('active'); }
+      paperPresetBox.querySelectorAll('button').forEach((x) => x.classList.remove('active'));
+    } else {
+      if (animating) {
+        animating = false;
+        cancelAnimationFrame(raf);
+        $('#anim').classList.remove('active');
+      }
+      Object.assign(P, DEFAULTS);
+      P.time = 0;
+      $('#anim').textContent = 'Анимация: выкл';
+      presetBox.querySelectorAll('button').forEach((x) => x.classList.remove('active'));
+      std = 'NTSC';
+      syncStd();
     }
-    Object.assign(P, DEFAULTS);
-    P.time = 0;
-    $('#anim').textContent = 'Анимация: выкл';
-    presetBox.querySelectorAll('button').forEach((x) => x.classList.remove('active'));
-    std = 'NTSC';
-    syncStd();
     syncSliders();
     schedule();
   });
+
   $('#seed').addEventListener('click', () => {
-    P.seed = Math.floor(Math.random() * 90000) + 1;
+    activeParams().seed = Math.floor(Math.random() * 90000) + 1;
     syncSliders();
     schedule();
   });
@@ -2322,37 +3703,41 @@ if (typeof window !== 'undefined') {
     app.render();
   });
 
-  /* Экспорт идёт в полном разрешении исходника (до 4096 px), а не в размере
-     превью: превью рендерится в 1920 для отзывчивости. */
+  /* Экспорт PNG в полном разрешении до 4096 px для активной вкладки */
   async function renderFull() {
-    if (!currentSource) return app.toBlob('image/png');
+    const eng = activeEngine();
+    if (!currentSource) return eng.toBlob('image/png');
     const w0 = currentSource.width || currentSource.naturalWidth;
     const h0 = currentSource.height || currentSource.naturalHeight;
     const cap = Math.min(4096, Math.max(w0, h0));
-    const same = app.size.w >= Math.min(w0, cap) * 0.999;
-    if (same || typeof VhsCrt !== 'function') return app.toBlob('image/png');
+    const same = eng.size.w >= Math.min(w0, cap) * 0.999;
+    if (same) return eng.toBlob('image/png');
 
-    if (!exporter) {
-      const off = document.createElement('canvas');
-      off.width = 2;
-      off.height = 2;
-      exporter = new VhsCrt(off);
-    }
+    const off = document.createElement('canvas');
+    off.width = 2;
+    off.height = 2;
+    exporter = activeTab === 'paper' ? new PaperPrint(off) : new VhsCrt(off);
     try {
-      exporter.setImage(composeSource(currentSource), 4096);
-      Object.assign(exporter.params, P);
+      if (activeTab === 'paper') {
+        exporter.setImage(currentSource, 4096);
+        if (backSource) exporter.setBackImage(backSource);
+        Object.assign(exporter.params, PP);
+      } else {
+        exporter.setImage(composeVhsSource(currentSource), 4096);
+        Object.assign(exporter.params, P);
+      }
       return await exporter.toBlob('image/png');
     } finally {
-      /* R7: контекст не копится между экспортами */
       exporter.dispose();
       exporter = null;
     }
   }
 
   $('#export').addEventListener('click', async (e) => {
-    if (!app.loaded) return;
+    const eng = activeEngine();
+    if (!eng.loaded) return;
     if (comparing) setCompare(false);
-    const wasAnimated = animating;
+    const wasAnimated = activeTab === 'vhs' && animating;
     if (wasAnimated) $('#anim').click();
     const btn = e.currentTarget;
     btn.disabled = true;
@@ -2370,7 +3755,8 @@ if (typeof window !== 'undefined') {
     }
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = 'vhs-crt-' + P.seed + '.png';
+    const prefix = activeTab === 'paper' ? 'paper-scan-' : 'vhs-crt-';
+    a.download = prefix + activeParams().seed + '.png';
     document.body.append(a);
     a.click();
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
@@ -2379,9 +3765,9 @@ if (typeof window !== 'undefined') {
     setTimeout(() => { btn.textContent = 'PNG'; }, 1200);
   });
 
-  /* Запись короткого WebM-клипа (2.5 с) через стандартный MediaRecorder */
+  /* Запись короткого WebM-клипа (2.5 с) для вкладки VHS / CRT */
   $('#export-webm')?.addEventListener('click', async (e) => {
-    if (!app.loaded) return;
+    if (!app.loaded || activeTab !== 'vhs') return;
     if (typeof MediaRecorder !== 'function' || typeof canvas.captureStream !== 'function') {
       err.textContent = 'Экспорт WebM не поддерживается этим браузером';
       return;
@@ -2506,56 +3892,79 @@ if (typeof window !== 'undefined') {
     });
   }
 
+  /* Единая пакетная обработка (Batch -> ZIP) с отменой и случайным seed на страницу */
   const batchBtn = $('#batch');
+  const batchCancelBtn = $('#batch-cancel');
+  const batchRand = $('#batch-rand');
   const batchInput = $('#batch-files');
+  let batchCancelled = false;
+
   batchBtn?.addEventListener('click', () => batchInput?.click());
+  batchCancelBtn?.addEventListener('click', () => { batchCancelled = true; });
   batchInput?.addEventListener('change', async (e) => {
     const files = [...(e.target.files || [])];
     e.target.value = '';
     if (!files.length) return;
     err.textContent = '';
     if (comparing) setCompare(false);
-    const wasAnimated = animating;
+    const wasAnimated = activeTab === 'vhs' && animating;
     if (wasAnimated) $('#anim').click();
+    batchCancelled = false;
     batchBtn.disabled = true;
+    if (batchCancelBtn) batchCancelBtn.style.display = 'inline-block';
     const prevMeta = imeta.textContent;
+    const tabSnap = activeTab;
+    const randSeed = !!(batchRand && batchRand.checked);
     const off = document.createElement('canvas');
     off.width = 2;
     off.height = 2;
     let batchEx = null;
     try {
-      batchEx = new VhsCrt(off);
+      batchEx = tabSnap === 'paper' ? new PaperPrint(off) : new VhsCrt(off);
       const entries = [];
       const seen = new Set();
+      const suffix = tabSnap === 'paper' ? '-paper' : '-vhs';
+      const baseSeed = activeParams().seed;
       for (let i = 0; i < files.length; i++) {
+        if (batchCancelled) break;
         imeta.textContent = 'Пакет: ' + (i + 1) + ' / ' + files.length + '…';
         const img = await decodeFile(files[i]);
-        batchEx.setImage(composeSource(img), 4096);
-        Object.assign(batchEx.params, P);
+        if (tabSnap === 'paper') {
+          batchEx.setImage(img, 4096);
+          if (backSource) batchEx.setBackImage(backSource);
+          Object.assign(batchEx.params, PP);
+        } else {
+          batchEx.setImage(composeVhsSource(img), 4096);
+          Object.assign(batchEx.params, P);
+        }
+        if (randSeed) batchEx.params.seed = ((baseSeed + i * 7919) % 99991) + 1;
         const blob = await batchEx.toBlob('image/png');
         const data = new Uint8Array(await blob.arrayBuffer());
         const base = files[i].name.replace(/\.[^.]+$/, '') || ('art-' + (i + 1));
-        let outName = base + '-vhs.png';
+        let outName = base + suffix + '.png';
         let n = 2;
-        while (seen.has(outName)) outName = base + '-vhs-' + (n++) + '.png';
+        while (seen.has(outName)) outName = base + suffix + '-' + (n++) + '.png';
         seen.add(outName);
         entries.push({ name: outName, data });
       }
-      const zip = makeZip(entries);
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(zip);
-      a.download = 'vhs-crt-batch-' + P.seed + '.zip';
-      document.body.append(a);
-      a.click();
-      setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
-      batchBtn.textContent = 'ZIP ✓';
-      setTimeout(() => { batchBtn.textContent = 'Пакет (ZIP)'; }, 1400);
+      if (!batchCancelled && entries.length) {
+        const zip = makeZip(entries);
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(zip);
+        a.download = (tabSnap === 'paper' ? 'paper-scan-batch-' : 'vhs-crt-batch-') + baseSeed + '.zip';
+        document.body.append(a);
+        a.click();
+        setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+        batchBtn.textContent = 'ZIP ✓';
+        setTimeout(() => { batchBtn.textContent = 'Пакет (ZIP)'; }, 1400);
+      }
     } catch (ex) {
       err.textContent = 'Пакетная обработка: ' + (ex.message || ex);
     } finally {
       if (batchEx) batchEx.dispose();
       imeta.textContent = prevMeta;
       batchBtn.disabled = false;
+      if (batchCancelBtn) batchCancelBtn.style.display = 'none';
       if (wasAnimated) $('#anim').click();
     }
   });
@@ -2583,9 +3992,11 @@ if (typeof window !== 'undefined') {
   });
 
   document.querySelector('#presets button')?.click();
-  loadSource(window.__demoFrame());
+  document.querySelector('#p-presets button')?.click();
+  loadSource(window.__demoFrame(), false);
   window.__app = app;
-  window.__vhsTools = { exportPresetJson, importPresetJson, makeZip };
+  window.__paperApp = paperApp;
+  window.__vhsTools = { exportPresetJson, importPresetJson, makeZip, switchTab };
 })();
 
 })();

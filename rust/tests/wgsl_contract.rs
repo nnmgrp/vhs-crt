@@ -8,8 +8,8 @@
 #[cfg(test)]
 mod naga_contract {
     use vhs_crt::{
-        BLOOM_BLUR_GLSL, BLOOM_PRE_GLSL, COMPOSITE_GLSL, NTSC_DECODE_GLSL, NTSC_ENCODE_GLSL,
-        VERT_GLSL,
+        BLOOM_BLUR_GLSL, BLOOM_PRE_GLSL, COMPOSITE_GLSL, INK_PRESS_GLSL, NTSC_DECODE_GLSL,
+        NTSC_ENCODE_GLSL, PAPER_FIELD_GLSL, PAPER_SCAN_GLSL, SCAN_BLUR_GLSL, VERT_GLSL,
     };
 
     /// Единственная адаптация, которую требует naga 24:
@@ -25,7 +25,18 @@ mod naga_contract {
             "layout(std140) uniform Params {",
             "layout(std140, binding = 0) uniform Params {",
         );
-        for (name, tex_binding, smp_binding) in [("u_src", 1, 3), ("u_bloom", 2, 4), ("u_orig", 5, 6)] {
+        out = out.replace(
+            "layout(std140) uniform PaperParams {",
+            "layout(std140, binding = 0) uniform PaperParams {",
+        );
+        for (name, tex_binding, smp_binding) in [
+            ("u_src", 1, 3),
+            ("u_bloom", 2, 4),
+            ("u_orig", 5, 6),
+            ("u_paper", 7, 8),
+            ("u_back", 9, 10),
+            ("u_blur", 11, 12),
+        ] {
             let decl = format!("uniform sampler2D {name};");
             let repl = format!(
                 "layout(binding = {tex_binding}) uniform texture2D {name}_tex;\n\
@@ -104,5 +115,38 @@ mod naga_contract {
         let fields = wgsl.matches("vec4<f32>").count();
         assert!(fields >= 12, "в Params ожидалось 12 vec4, получено {fields}");
         assert_eq!(std::mem::size_of::<vhs_crt::Params>(), 12 * 16);
+    }
+
+    #[test]
+    fn paper_field() {
+        check("paper_field", PAPER_FIELD_GLSL, naga::ShaderStage::Fragment);
+    }
+
+    #[test]
+    fn ink_press() {
+        check("ink_press", INK_PRESS_GLSL, naga::ShaderStage::Fragment);
+    }
+
+    #[test]
+    fn scan_blur() {
+        check("scan_blur", SCAN_BLUR_GLSL, naga::ShaderStage::Fragment);
+    }
+
+    #[test]
+    fn paper_scan() {
+        check("paper_scan", PAPER_SCAN_GLSL, naga::ShaderStage::Fragment);
+    }
+
+    #[test]
+    fn paper_wgsl_emitted_and_layout_matches_rust() {
+        let prepared = to_naga_src(PAPER_SCAN_GLSL);
+        let m = parse(&prepared, naga::ShaderStage::Fragment).expect("parse");
+        let info = validate(&m).expect("validate");
+
+        let wgsl = naga::back::wgsl::write_string(&m, &info, naga::back::wgsl::WriterFlags::empty())
+            .expect("wgsl");
+        let fields = wgsl.matches("vec4<f32>").count();
+        assert!(fields >= 10, "в PaperParams ожидалось 10 vec4, получено {fields}");
+        assert_eq!(std::mem::size_of::<vhs_crt::PaperParams>(), 10 * 16);
     }
 }

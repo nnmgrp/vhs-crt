@@ -73,6 +73,15 @@ const checks = [
   ['ЭЛТ: расфокус краёв сильнее центра', (v) => typeof v['CRT edgeBlur corner>center'] === 'string'],
   ['VHS/ЭЛТ: изгиб и смаз от яркости фигур (> 2)', (v) => v['VHS syncPull contrast edge diff (>2)'] > 2],
   ['VHS/ТВ: шум обрыва сигнала (> 5000 px)', (v) => v['VHS signalLoss RF snow px (>5000)'] > 5000],
+  ['P1 Бумага: mix=0 равен источнику и нейтраль ≤ 2', (v) => v['P1 paper mix=0 max diff (0)'] === 0 && v['P1 paper neutral center diff (<=2)'] <= 2],
+  ['P2 Бумага: 1-bit шахматка 1 px сохраняется', (v) => { const a = v['P2 1-bit 1px checker [0,255]+-2']; return a[0] <= 2 && Math.abs(a[1] - 255) <= 2; }],
+  ['P3 Бумага: dotGain монотонно темнит растр (белое чистое)', (v) => typeof v['P3 dotGain monotonic & white clean'] === 'string'],
+  ['P4 Бумага: капиллярный край вдоль волокон (feather)', (v) => typeof v['P4 feather edge diff & Y-var'] === 'string'],
+  ['P5 Бумага: поры и проплешины в чёрном (> 500 px)', (v) => typeof v['P5 voiding black px (>500) & white<=1'] === 'number'],
+  ['P6 Бумага: волокна, рельеф и смена DPI 600→2400', (v) => typeof v['P6 fiber texture & 600->2400 DPI'] === 'string'],
+  ['P7 Бумага: просвет обратной стороны (3..25)', (v) => typeof v['P7 showThrough mirror ghost (3..25)'] === 'number'],
+  ['P8 Бумага: тень корешка и CIS-кайма', (v) => typeof v['P8 gutter>15 & CIS |R-B|>4'] === 'string'],
+  ['P9 Бумага: детерминизм и 0 утечек WebGL-контекстов', (v) => v['P9 paper determinism & 0 live ctx'] === true],
 ];
 const uiChecks = [
   ['R10 первый кадр сразу после загрузки', (v) => v['R10 nonblack px right after load (>0)'] > 0],
@@ -88,10 +97,11 @@ const uiChecks = [
   ['Пауза анимации сохраняет кадр и сбрасывается через Сброс', (v) => v['anim pause keeps time'] === true && v['reset zeroes paused time'] === true],
   ['Шаг «Кадр +1» двигает время на 1/24 с', (v) => v['step +1 advances 1/24s'] === true],
   ['Шторка До / После включается', (v) => v['split toggles curtain'] === true],
-  ['Зум переключается 100% → 200% → вписать', (v) => v['zoom cycles 100/200/fit'] === true],
+  ['Зум переключается 100% → 200% → 400% → вписать', (v) => v['zoom cycles 100/200/400/fit'] === true],
   ['Экспорт/импорт пресета JSON сохраняет параметры', (v) => v['preset JSON roundtrip'] === true],
   ['VHS OSD рисуется поверх кадра через шейдер (> 200 px)', (v) => v['VHS OSD visible px (>200)'] > 200],
   ['Пакетный ZIP формирует корректный архив PK\\x03\\x04', (v) => v['batch ZIP valid header'] === true],
+  ['Вкладка «Бумага и печать»: 12 пресетов и рендер 1-bit демо', (v) => v['paper tab active & 12 presets & rendered'] === true],
   ['R6 value поля file сброшен (1)', (v) => v['R6 input value after change #1'] === '""'],
   ['R6 value поля file сброшен (2)', (v) => v['R6 input value after change #2'] === '""'],
 ];

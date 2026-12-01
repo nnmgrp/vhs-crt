@@ -2,7 +2,11 @@ import globals from 'globals';
 
 /* Исходники склеиваются build.cjs в один скрипт, поэтому глобалы между файлами
    объявлены здесь явно. */
-const shared = { SHADERS: 'readonly', VhsCrt: 'readonly', DEFAULTS: 'readonly', PRESETS: 'readonly', PRESET_GROUPS: 'readonly', PRESET_INFO: 'readonly', SCAN_LINES: 'readonly' };
+const shared = {
+  SHADERS: 'readonly',
+  VhsCrt: 'readonly', DEFAULTS: 'readonly', PRESETS: 'readonly', PRESET_GROUPS: 'readonly', PRESET_INFO: 'readonly', SCAN_LINES: 'readonly',
+  PaperPrint: 'readonly', PAPER_DEFAULTS: 'readonly', PAPER_PRESETS: 'readonly', PAPER_PRESET_GROUPS: 'readonly', PAPER_PRESET_INFO: 'readonly',
+};
 
 export default [
   { ignores: ['node_modules/**', 'build/**', 'rust/**', 'tests/**', 'vhs-crt.html', '*.cjs', 'src/shaders/**'] },
@@ -20,5 +24,5 @@ export default [
     },
   },
   { files: ['src/app.js'], languageOptions: { globals: { ...globals.browser, ...shared } } },
-  { files: ['src/vhs-crt.js'], languageOptions: { globals: { ...globals.browser, SHADERS: 'readonly' } } },
+  { files: ['src/vhs-crt.js', 'src/paper-print.js'], languageOptions: { globals: { ...globals.browser, SHADERS: 'readonly' } } },
 ];

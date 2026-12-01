@@ -35,8 +35,15 @@
   header h1 { font-size: 15px; margin: 0; letter-spacing: .04em; font-weight: 600; white-space: nowrap; }
   header h1 span { color: var(--accent); }
   .tag { font: 11px/1 var(--mono); color: var(--muted); border: 1px solid var(--line); padding: 4px 7px; border-radius: 4px; white-space: nowrap; }
+  .tabs { display: inline-flex; background: #101217; border: 1px solid var(--line); border-radius: 7px; padding: 2px; gap: 2px; }
+  .tabs button { padding: 4px 10px; font-size: 12px; border: none; background: transparent; color: var(--muted); border-radius: 5px; }
+  .tabs button.active { background: var(--accent); color: #17120d; font-weight: 600; }
   header .bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
   header .bar button { padding: 5px 9px; font-size: 12px; }
+  body[data-tab="vhs"] .only-paper { display: none; }
+  body[data-tab="paper"] .only-vhs { display: none; }
+  body[data-tab="vhs"] #paper-view { display: none; }
+  body[data-tab="paper"] #view { display: none; }
   main { display: grid; grid-template-columns: 340px 1fr; min-height: 0; }
   aside {
     border-right: 1px solid var(--line);
@@ -53,7 +60,8 @@
     overflow: auto;
     position: relative;
   }
-  .stage.zoomed { align-items: flex-start; justify-content: flex-start; }
+  .stage.zoomed { align-items: flex-start; justify-content: flex-start; cursor: grab; }
+  .stage.zoomed.panning { cursor: grabbing; }
   .canvas-wrap { position: relative; max-width: 100%; max-height: 100%; --split: 50%; user-select: none; }
   .stage.zoomed .canvas-wrap { max-width: none; max-height: none; }
   .canvas-wrap.split-on { cursor: ew-resize; }
@@ -66,6 +74,7 @@
   }
   .stage.zoom-100 canvas { max-width: none; max-height: none; width: var(--cw, auto); height: var(--ch, auto); }
   .stage.zoom-200 canvas { max-width: none; max-height: none; width: calc(var(--cw, 640px) * 2); height: calc(var(--ch, 360px) * 2); image-rendering: pixelated; }
+  .stage.zoom-400 canvas { max-width: none; max-height: none; width: calc(var(--cw, 640px) * 4); height: calc(var(--ch, 360px) * 4); image-rendering: pixelated; }
   .orig-overlay {
     display: none; position: absolute; inset: 0; width: 100%; height: 100%;
     pointer-events: none; box-shadow: none; background: transparent;
@@ -151,20 +160,27 @@
   }
 </style>
 </head>
-<body>
+<body data-tab="vhs">
 <header>
-  <h1>VHS <span>/</span> CRT — деградация артов</h1>
+  <h1>VHS <span>/</span> CRT <span>·</span> Печать</h1>
+  <div class="tabs" role="tablist" aria-label="Режим деградации">
+    <button type="button" id="tab-vhs" class="active" role="tab" aria-selected="true">VHS / CRT</button>
+    <button type="button" id="tab-paper" role="tab" aria-selected="false">Бумага и печать</button>
+  </div>
   <span class="tag">WebGL2 · GLSL ES 3.00 · naga-ready</span>
   <div class="bar">
-    <button type="button" id="seed">Новый зонд шума</button>
+    <button type="button" id="seed">Новый зонд</button>
     <button type="button" id="reset">Сброс</button>
-    <button type="button" id="anim">Анимация: выкл</button>
-    <button type="button" id="step" title="Шаг вперёд на 1 кадр (1/24 с)">Кадр +1</button>
-    <button type="button" id="cs">Цвет: BT.601</button>
-    <button type="button" id="std">Стандарт: NTSC (240 линий)</button>
+    <button type="button" id="anim" class="only-vhs">Анимация: выкл</button>
+    <button type="button" id="step" class="only-vhs" title="Шаг вперёд на 1 кадр (1/24 с)">Кадр +1</button>
+    <button type="button" id="cs" class="only-vhs">Цвет: BT.601</button>
+    <button type="button" id="std" class="only-vhs">Стандарт: NTSC (240 линий)</button>
+    <button type="button" id="p-dpi" class="only-paper" title="Физический масштаб волокон и растра (300 / 600 / 1200 / 2400 DPI)">DPI: 600</button>
+    <button type="button" id="p-1bit" class="only-paper active" title="Сохранять острые 1-bit скринтоны (GL_NEAREST на входе)">1-bit: вкл</button>
+    <button type="button" id="p-back" class="only-paper" title="Загрузить отдельное изображение для просвета обратной стороны листа">Оборот</button>
     <button type="button" id="compare" title="Клик или удержание Пробел">Сравнить: до</button>
     <button type="button" id="split" title="Интерактивная шторка До / После на холсте">Шторка</button>
-    <button type="button" id="zoom" title="Переключить масштаб: Вписать / 100% / 200%">Масштаб: вписать</button>
+    <button type="button" id="zoom" title="Переключить масштаб: Вписать / 100% / 200% / 400%">Масштаб: вписать</button>
   </div>
 </header>
 <main>
@@ -175,55 +191,89 @@
         <button type="button" id="pick" class="primary">Загрузить арт</button>
         <button type="button" id="demo">Демо-сцена</button>
         <button type="button" id="export">PNG</button>
-        <button type="button" id="export-webm" title="Записать 2.5 сек анимации в WebM">WebM</button>
+        <button type="button" id="export-webm" class="only-vhs" title="Записать 2.5 сек анимации в WebM">WebM</button>
         <button type="button" id="batch" title="Обработать несколько файлов и скачать ZIP">Пакет (ZIP)</button>
+        <button type="button" id="batch-cancel" style="display:none">Отмена</button>
+      </div>
+      <div class="preset-tools" style="margin-top:6px">
+        <label style="font-size:11.5px;color:var(--muted);display:flex;align-items:center;gap:5px;cursor:pointer">
+          <input type="checkbox" id="batch-rand" checked> Новый зонд на каждую страницу (Пакет)
+        </label>
       </div>
       <div class="meta" id="imeta">изображение не загружено</div>
       <input class="file" type="file" id="file" accept="image/*">
+      <input class="file" type="file" id="back-file" accept="image/*">
       <input class="file" type="file" id="batch-files" accept="image/*" multiple>
     </section>
 
-    <section>
-      <h2>Пресеты</h2>
-      <div class="row" id="presets"></div>
-      <div class="preset-tools">
-        <button type="button" id="preset-copy">Копировать JSON</button>
-        <button type="button" id="preset-load">Вставить JSON</button>
-        <span class="preset-msg" id="preset-msg"></span>
-      </div>
-    </section>
-
-    <section>
-      <h2>Общие</h2>
-      <div id="s-common"></div>
-    </section>
-
-    <section>
-      <h2>VHS-тракт</h2>
-      <details open><summary>Цвет и хрома</summary><div id="s-color"></div></details>
-      <details><summary>Строки и лента</summary><div id="s-tape"></div></details>
-      <details>
-        <summary>OSD / таймкод VHS</summary>
-        <div class="osd-grid">
-          <label><input type="checkbox" id="osd-on"> Показать OSD поверх кадра</label>
-          <select id="osd-mode" aria-label="Режим VHS OSD">
-            <option value="PLAY ▸">PLAY ▸</option>
-            <option value="PAUSE ❚❚">PAUSE ❚❚</option>
-            <option value="REC ●">REC ●</option>
-            <option value="STOP ■">STOP ■</option>
-            <option value="">(без метки)</option>
-          </select>
-          <input type="text" id="osd-right" value="SP  0:14:27" aria-label="Счётчик VHS">
-          <input type="text" id="osd-date" value="AUG. 14 1996" aria-label="Дата VHS">
+    <div class="only-vhs">
+      <section>
+        <h2>Пресеты</h2>
+        <div class="row" id="presets"></div>
+        <div class="preset-tools">
+          <button type="button" id="preset-copy">Копировать JSON</button>
+          <button type="button" id="preset-load">Вставить JSON</button>
+          <span class="preset-msg" id="preset-msg"></span>
         </div>
-      </details>
-    </section>
+      </section>
 
-    <section>
-      <h2>Кинескоп</h2>
-      <details open><summary>Геометрия и маска</summary><div id="s-crt"></div></details>
-      <details><summary>Свечение и цвет</summary><div id="s-glow"></div></details>
-    </section>
+      <section>
+        <h2>Общие</h2>
+        <div id="s-common"></div>
+      </section>
+
+      <section>
+        <h2>VHS-тракт</h2>
+        <details open><summary>Цвет и хрома</summary><div id="s-color"></div></details>
+        <details><summary>Строки и лента</summary><div id="s-tape"></div></details>
+        <details>
+          <summary>OSD / таймкод VHS</summary>
+          <div class="osd-grid">
+            <label><input type="checkbox" id="osd-on"> Показать OSD поверх кадра</label>
+            <select id="osd-mode" aria-label="Режим VHS OSD">
+              <option value="PLAY ▸">PLAY ▸</option>
+              <option value="PAUSE ❚❚">PAUSE ❚❚</option>
+              <option value="REC ●">REC ●</option>
+              <option value="STOP ■">STOP ■</option>
+              <option value="">(без метки)</option>
+            </select>
+            <input type="text" id="osd-right" value="SP  0:14:27" aria-label="Счётчик VHS">
+            <input type="text" id="osd-date" value="AUG. 14 1996" aria-label="Дата VHS">
+          </div>
+        </details>
+      </section>
+
+      <section>
+        <h2>Кинескоп</h2>
+        <details open><summary>Геометрия и маска</summary><div id="s-crt"></div></details>
+        <details><summary>Свечение и цвет</summary><div id="s-glow"></div></details>
+      </section>
+    </div>
+
+    <div class="only-paper">
+      <section>
+        <h2>Пресеты печати и скана</h2>
+        <div class="row" id="p-presets"></div>
+        <div class="preset-tools">
+          <button type="button" id="p-preset-copy">Копировать JSON</button>
+          <button type="button" id="p-preset-load">Вставить JSON</button>
+          <span class="preset-msg" id="p-preset-msg"></span>
+        </div>
+      </section>
+
+      <section>
+        <h2>Общие</h2>
+        <div id="p-common"></div>
+      </section>
+
+      <section>
+        <h2>Бумага и печать</h2>
+        <details open><summary>Бумага и волокна</summary><div id="p-paper"></div></details>
+        <details open><summary>Тушь, растр и потери</summary><div id="p-ink"></div></details>
+        <details><summary>Просвет оборота и пластины</summary><div id="p-plate"></div></details>
+        <details><summary>Сканер и переплёт</summary><div id="p-scan"></div></details>
+      </section>
+    </div>
 
     <div class="err" id="err"></div>
   </aside>
@@ -231,6 +281,7 @@
   <div class="stage" id="stage">
     <div class="canvas-wrap" id="cwrap">
       <canvas id="view" width="640" height="360"></canvas>
+      <canvas id="paper-view" width="640" height="360"></canvas>
       <canvas id="orig-view" class="orig-overlay" width="640" height="360" aria-hidden="true"></canvas>
       <div class="split-line" id="split-line" aria-hidden="true"><span>ДО</span><span>ПОСЛЕ</span></div>
     </div>
