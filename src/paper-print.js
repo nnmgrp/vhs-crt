@@ -18,7 +18,7 @@ const PAPER_PARAM_LAYOUT = [
   ['plateMisreg', 'plate_a', 0], ['showThrough', 'plate_a', 1], ['backOffsetX', 'plate_a', 2], ['backScale', 'plate_a', 3],
   ['gutterShadow', 'scan_a', 0], ['gutterCurl', 'scan_a', 1], ['skew', 'scan_a', 2], ['lampVignette', 'scan_a', 3],
   ['cisFringe', 'scan_b', 0], ['scannerDust', 'scan_b', 1], ['scanNoise', 'scan_b', 2], ['contrast', 'scan_b', 3],
-  ['motionBlur', 'scan_c', 0], ['cisBands', 'scan_c', 1],
+  ['motionBlur', 'scan_c', 0], ['cisBands', 'scan_c', 1], ['sensorPixel', 'scan_c', 2],
 ];
 
 const PAPER_UBO_FLOATS = PAPER_SLOT_ORDER.length * 4;
@@ -33,7 +33,7 @@ const PAPER_DEFAULTS = {
   plateMisreg: 0, showThrough: 0.18, backOffsetX: 0.02, backScale: 1.0,
   gutterShadow: 0.20, gutterCurl: 0.12, skew: 0, lampVignette: 0.14,
   cisFringe: 0.14, scannerDust: 0.12, scanNoise: 0.10, contrast: 1.04,
-  motionBlur: 0.15, cisBands: 0.0,
+  motionBlur: 0.15, cisBands: 0.0, sensorPixel: 0.0,
 };
 
 const PAPER_PRESET_DEFS = [
@@ -74,9 +74,9 @@ const PAPER_PRESET_DEFS = [
     dotGain: 0.36, feather: 0.44, inkDensity: 0.95, inkLift: 0.175,
     pinholes: 0.18, rollerSkips: 0.04, inkPooling: 0.12, inkHalo: 0.20,
     showThrough: 0.05, gutterShadow: 0.04, gutterCurl: 0.0, skew: 0.0, lampVignette: 0.04,
-    cisFringe: 0.28, scannerDust: 0.05, scanNoise: 0.14, contrast: 1.02,
-    motionBlur: 0.24, cisBands: 0.22,
-  }, 'Калиброван по реальному 2400 DPI скану: пятнистый войлок с тиснением, обгрызанный край узора, локальный смаз, ХА и полосы CIS.'],
+    cisFringe: 0.30, scannerDust: 0.05, scanNoise: 0.14, contrast: 1.02,
+    motionBlur: 0.24, cisBands: 0.22, sensorPixel: 2.5,
+  }, 'Калиброван по реальному 2400 DPI скану: пятнистый войлок с тиснением, обгрызанный край, пикселизация датчика с зелёно-пурпурной ХА и полосы CIS.'],
   ['real', 'Макро 2400 DPI · старый оттиск', {
     simDpi: 2400, oneBitMode: 1, colorMode: 0, paperTone: 1.15, paperBright: 0.94,
     fiberStrength: 0.92, fiberScale: 1.05, grainAniso: 0.42, pulpFlecks: 0.52, edgeYellow: 0.32, bumpLight: 0.64,
@@ -84,9 +84,9 @@ const PAPER_PRESET_DEFS = [
     dotGain: 0.52, feather: 0.50, inkDensity: 0.94, inkLift: 0.18,
     pinholes: 0.38, rollerSkips: 0.22, inkPooling: 0.24, inkHalo: 0.40,
     showThrough: 0.16, gutterShadow: 0.12, gutterCurl: 0.05, skew: 0.12, lampVignette: 0.12,
-    cisFringe: 0.38, scannerDust: 0.22, scanNoise: 0.22, contrast: 1.02,
-    motionBlur: 0.48, cisBands: 0.45,
-  }, 'Пожелтевшая рыхлая бумага при 2400 DPI: глубокое тиснение, щепа, обгрызанный растр, локальный смаз и сбои CIS-сканера.'],
+    cisFringe: 0.42, scannerDust: 0.22, scanNoise: 0.22, contrast: 1.02,
+    motionBlur: 0.48, cisBands: 0.45, sensorPixel: 3.5,
+  }, 'Пожелтевшая рыхлая бумага при 2400 DPI: глубокое тиснение, щепа, обгрызанный растр, пикселизация датчика, смаз и сбои CIS.'],
   ['real', 'Ксерокс / додзинси 90-х', {
     simDpi: 600, oneBitMode: 1, colorMode: 0, paperTone: 0.25, paperBright: 0.98,
     fiberStrength: 0.28, fiberScale: 0.9, grainAniso: 0.40, pulpFlecks: 0.10, edgeYellow: 0.08, bumpLight: 0.18,

@@ -13,7 +13,7 @@ layout(std140) uniform PaperParams {
   vec4 plate_a;  // x=plate_misreg  y=show_through  z=back_offset_x  w=back_scale
   vec4 scan_a;   // x=gutter_shadow  y=gutter_curl  z=skew  w=lamp_vignette
   vec4 scan_b;   // x=cis_fringe  y=scanner_dust  z=scan_noise  w=contrast
-  vec4 scan_c;   // x=motion_blur  y=cis_bands  z=unused  w=unused
+  vec4 scan_c;   // x=motion_blur  y=cis_bands  z=sensor_pixel  w=unused
   vec4 p_rsv0;   // x=step.x  y=step.y  z=has_back_tex  w=unused
 };
 

@@ -13,7 +13,7 @@ layout(std140) uniform PaperParams {
   vec4 plate_a;  // x=plate_misreg  y=show_through  z=back_offset_x  w=back_scale
   vec4 scan_a;   // x=gutter_shadow  y=gutter_curl  z=skew  w=lamp_vignette
   vec4 scan_b;   // x=cis_fringe  y=scanner_dust  z=scan_noise  w=contrast
-  vec4 scan_c;   // x=motion_blur  y=cis_bands  z=unused  w=unused
+  vec4 scan_c;   // x=motion_blur  y=cis_bands  z=sensor_pixel  w=unused
   vec4 p_rsv0;   // x=step.x  y=step.y  z=has_back_tex  w=unused
 };
 
@@ -148,8 +148,27 @@ void main() {
     }
   }
 
+  /* Пикселизация датчика сканера (sensorPixel): квантование на дискретную сетку фотодиодов */
+  float sensor_px = clamp(scan_c.z, 0.0, 16.0);
+  bool pix_on = sensor_px > 1.01;
+  vec2 cell_id = floor(p * res);
+  if (pix_on) {
+    cell_id = floor(p * res / sensor_px);
+    p = (cell_id + 0.5) * sensor_px * texel;
+  }
+
   vec2 pc = clamp(p, texel * 0.5, 1.0 - texel * 0.5);
   vec4 pmap = texture(u_paper, pc);
+  if (pix_on) {
+    /* Интегрирование площади апертуры одного фотодиода сканера (2×2 суб-выборка) */
+    vec2 ao = vec2(sensor_px * 0.28) * texel;
+    pmap = (
+      texture(u_paper, clamp(pc + vec2(-ao.x, -ao.y), texel, 1.0 - texel)) +
+      texture(u_paper, clamp(pc + vec2( ao.x, -ao.y), texel, 1.0 - texel)) +
+      texture(u_paper, clamp(pc + vec2(-ao.x,  ao.y), texel, 1.0 - texel)) +
+      texture(u_paper, clamp(pc + vec2( ao.x,  ao.y), texel, 1.0 - texel))
+    ) * 0.25;
+  }
 
   /* Двухмасштабный рельеф и 3D-тиснение бумаги (bumpLight + emboss) */
   float fstr = clamp(paper_a.z, 0.0, 1.0);
@@ -158,14 +177,14 @@ void main() {
   float dh = 0.0;
   vec2 emb_grad = vec2(0.0);
   if (bump > 0.001 || emboss > 0.001) {
-    vec2 bo1 = max(1.0, fscale * 0.55) * texel;
+    vec2 bo1 = max(1.0, max(fscale * 0.55, sensor_px * 0.5)) * texel;
     float hr1 = texture(u_paper, clamp(pc + vec2(bo1.x, 0.0), texel, 1.0 - texel)).r;
     float hl1 = texture(u_paper, clamp(pc - vec2(bo1.x, 0.0), texel, 1.0 - texel)).r;
     float hu1 = texture(u_paper, clamp(pc + vec2(0.0, bo1.y), texel, 1.0 - texel)).r;
     float hd1 = texture(u_paper, clamp(pc - vec2(0.0, bo1.y), texel, 1.0 - texel)).r;
     dh = (hr1 - hl1) * 0.72 + (hu1 - hd1) * 0.68;
     if (emboss > 0.001) {
-      vec2 bo2 = max(2.0, fscale * 1.45) * texel;
+      vec2 bo2 = max(2.0, max(fscale * 1.45, sensor_px * 0.9)) * texel;
       float hr2 = texture(u_paper, clamp(pc + vec2(bo2.x, 0.0), texel, 1.0 - texel)).r;
       float hl2 = texture(u_paper, clamp(pc - vec2(bo2.x, 0.0), texel, 1.0 - texel)).r;
       float hu2 = texture(u_paper, clamp(pc + vec2(0.0, bo2.y), texel, 1.0 - texel)).r;
@@ -181,13 +200,22 @@ void main() {
   }
 
   vec4 press = texture(u_src, pc_ink);
+  if (pix_on) {
+    vec2 ao = vec2(sensor_px * 0.28) * texel;
+    press = (
+      texture(u_src, clamp(pc_ink + vec2(-ao.x, -ao.y), texel, 1.0 - texel)) +
+      texture(u_src, clamp(pc_ink + vec2( ao.x, -ao.y), texel, 1.0 - texel)) +
+      texture(u_src, clamp(pc_ink + vec2(-ao.x,  ao.y), texel, 1.0 - texel)) +
+      texture(u_src, clamp(pc_ink + vec2( ao.x,  ao.y), texel, 1.0 - texel))
+    ) * 0.25;
+  }
   vec4 blr = texture(u_blur, pc_ink);
   vec3 press_rgb = press.rgb;
 
   /* Оптическая PSF сканера поверх печати (бархатистый край без ступенек) */
   float scan_soft = clamp(ink_a.x * 0.58 + ink_a.y * 0.65, 0.0, 0.94);
   if (scan_soft > 0.001) {
-    vec2 so = vec2(max(1.0, min(2.6, dpi_k * 0.65))) * texel;
+    vec2 so = vec2(max(1.0, max(min(2.6, dpi_k * 0.65), sensor_px * 0.85))) * texel;
     vec2 so7 = so * 0.7071;
     vec3 s_blur = (
       press_rgb * 0.24 +
@@ -211,7 +239,7 @@ void main() {
     float blur_zone = smoothstep(0.44, 0.82, m_patch) * mot_blur;
     if (blur_zone > 0.005) {
       /* Анизотропный смаз вдоль движения каретки (Y) с лёгким диагональным дрейфом */
-      float m_rad = (1.5 + 4.2 * blur_zone) * min(2.2, max(0.85, dpi_k * 0.56));
+      float m_rad = (1.5 + 4.2 * blur_zone) * max(min(2.2, max(0.85, dpi_k * 0.56)), sensor_px * 0.55);
       vec2 md = vec2(0.32, 0.95) * m_rad * texel;
       vec2 md_p = vec2(-0.45, 0.15) * (m_rad * 0.52) * texel;
       vec3 m_acc = (
@@ -229,15 +257,20 @@ void main() {
     }
   }
 
-  /* 2D хроматические аберрации CIS/оптики поверх PSF: тёплая R и холодная B микро-кайма на контурах */
+  /* 2D хроматические аберрации CIS/оптики поверх пиксельной сетки датчика:
+     деликатная оливково-зелёная кайма на белое→чёрное и приглушённо-пурпурная на чёрное→белое */
   float cis = clamp(scan_b.x, 0.0, 1.0);
   if (cis > 0.001) {
-    float c_rad = (0.65 + 1.25 * cis) * min(2.0, max(0.90, dpi_k * 0.55));
-    vec2 c_off = vec2(0.95, 0.55) * c_rad * texel;
-    float r_s = texture(u_src, clamp(pc_ink + c_off, texel, 1.0 - texel)).r;
-    float b_s = texture(u_src, clamp(pc_ink - c_off, texel, 1.0 - texel)).b;
-    press_rgb.r = mix(press_rgb.r, r_s, cis * 0.58);
-    press_rgb.b = mix(press_rgb.b, b_s, cis * 0.58);
+    float c_rad = max((0.55 + 1.10 * cis) * min(1.85, max(0.85, dpi_k * 0.50)), sensor_px * (0.28 + 0.35 * cis));
+    vec2 c_dir = vec2(0.95, 0.30) * c_rad * texel;
+    float r_s = texture(u_src, clamp(pc_ink + c_dir * 1.15, texel, 1.0 - texel)).r;
+    float g_s = texture(u_src, clamp(pc_ink - c_dir * 0.90, texel, 1.0 - texel)).g;
+    float b_s = texture(u_src, clamp(pc_ink + c_dir * 0.60, texel, 1.0 - texel)).b;
+    vec3 ca_rgb = vec3(r_s, g_s, b_s);
+    float ca_l = dot(ca_rgb, vec3(0.2126, 0.7152, 0.0722));
+    /* Приглушённая физическая насыщенность ХА (без неонового эффекта) */
+    vec3 ca_muted = mix(vec3(ca_l), ca_rgb, 0.62);
+    press_rgb = mix(press_rgb, ca_muted, cis * 0.28);
   }
 
   /* Цвет подложки бумаги, желтизна всего листа (paperYellow), старение краёв, щепа и рельеф/тиснение */
@@ -303,8 +336,8 @@ void main() {
       uint vh = seed * 1597334677u ^ uint(vi + 1) * 668265263u;
       if (rnd(vh, 179u) < 0.25 + 0.75 * cis_bands) {
         float vx = 0.05 + 0.90 * rnd(vh, 181u);
-        float vw = (0.9 + 1.8 * rnd(vh, 191u)) * max(1.0, dpi_k * 0.5) * texel.x;
-        float dvx = abs(uv.x - vx);
+        float vw = (0.9 + 1.8 * rnd(vh, 191u)) * max(1.0, max(dpi_k * 0.5, sensor_px * 0.6)) * texel.x;
+        float dvx = abs(pc.x - vx);
         if (dvx < vw * 2.5) {
           float vm = exp(-0.5 * (dvx / vw) * (dvx / vw)) * cis_bands;
           vec3 tint = vec3(
@@ -333,13 +366,13 @@ void main() {
 
   /* Пылинки на стекле и редкая тонкая вертикальная полоса калибровки CIS-датчика */
   float dust = clamp(scan_b.y, 0.0, 1.0);
-  vec2 frag = uv * res;
+  vec2 frag = pix_on ? (pc * res) : (uv * res);
   if (dust > 0.001) {
     /* Вертикальная полоса пылинки на линейке сканера */
     uint st_s = seed ^ 0x45d9f3bu;
     float sx = 0.08 + 0.84 * rnd(st_s, 13u);
-    float sw = 1.1 * max(1.0, dpi_k * 0.5) * texel.x;
-    float d_st = abs(uv.x - sx);
+    float sw = 1.1 * max(1.0, max(dpi_k * 0.5, sensor_px * 0.6)) * texel.x;
+    float d_st = abs(pc.x - sx);
     if (d_st < sw * 2.5) {
       float sm = exp(-0.5 * (d_st / sw) * (d_st / sw)) * dust * 0.24;
       col = mix(col, vec3(0.88, 0.90, 0.92), sm);
@@ -359,12 +392,13 @@ void main() {
     }
   }
 
-  /* Шум датчика сканера */
+  /* Шум АЦП датчика сканера (при включённой пикселизации — привязан к ячейке фотодиода!) */
   float sn = clamp(scan_b.z, 0.0, 1.0);
   if (sn > 0.001) {
-    uint pid = uint(frag.x) * 1973u ^ uint(frag.y) * 9277u ^ (seed * 1664525u);
+    vec2 n_coord = pix_on ? cell_id : frag;
+    uint pid = uint(max(n_coord.x, 0.0)) * 1973u ^ uint(max(n_coord.y, 0.0)) * 9277u ^ (seed * 1664525u);
     float yn = (rnd(pid, 41u) - 0.5) * sn * 0.09;
-    vec3 cn = vec3(rnd(pid, 43u) - 0.5, 0.0, rnd(pid, 47u) - 0.5) * sn * 0.035;
+    vec3 cn = vec3(rnd(pid, 43u) - 0.5, (rnd(pid, 45u) - 0.5) * 0.6, rnd(pid, 47u) - 0.5) * sn * 0.045;
     col += yn + cn;
   }
 

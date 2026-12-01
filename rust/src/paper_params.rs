@@ -17,7 +17,7 @@ pub struct PaperParams {
     pub plate_a: [f32; 4], // x=plate_misreg y=show_through z=back_offset_x w=back_scale
     pub scan_a: [f32; 4],  // x=gutter_shadow y=gutter_curl z=skew w=lamp_vignette
     pub scan_b: [f32; 4],  // x=cis_fringe y=scanner_dust z=scan_noise w=contrast
-    pub scan_c: [f32; 4],  // x=motion_blur y=cis_bands z=unused w=unused
+    pub scan_c: [f32; 4],  // x=motion_blur y=cis_bands z=sensor_pixel w=unused
     pub p_rsv0: [f32; 4],  // x=step.x y=step.y z=has_back_tex w=unused
 }
 

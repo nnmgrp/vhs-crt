@@ -186,7 +186,7 @@ const M = srcMap(W, H); const top = M.top, bh = M.bh;
     plateMisreg: 0, showThrough: 0, backOffsetX: 0, backScale: 1,
     gutterShadow: 0, gutterCurl: 0, skew: 0, lampVignette: 0,
     cisFringe: 0, scannerDust: 0, scanNoise: 0, contrast: 1,
-    motionBlur: 0, cisBands: 0,
+    motionBlur: 0, cisBands: 0, sensorPixel: 0,
   });
   function prender(src, over) {
     paper.setImage(src, 4096);
@@ -285,6 +285,19 @@ const M = srcMap(W, H); const top = M.top, bh = M.bh;
     const b0 = prender(pc, { cisBands: 0 }), b1 = prender(pc, { cisBands: 0.9 });
     const bd = diff(b0, b1, 0, 0, PW, PH);
     log('P12 motionBlur>2 & cisBands>0.3', md > 2 && bd > 0.3 ? md + '|cis=' + bd : false); }
+  // P13: пикселизация датчика (sensorPixel=6 даёт ровные блоки 6x6 + ХА на границах блоков)
+  { const px6 = prender(pc, { sensorPixel: 6, cisFringe: 0.6, scanNoise: 0.3 });
+    let inBlockDiff = 0, crossDiff = 0, maxGM = 0;
+    for (let y = 60; y < 220; y += 6) {
+      const i0 = (y * PW + 198) * 4, i1 = (y * PW + 199) * 4, iNext = (y * PW + 204) * 4;
+      inBlockDiff += Math.abs(px6.px[i0] - px6.px[i1]) + Math.abs(px6.px[i0 + 1] - px6.px[i1 + 1]);
+      crossDiff += Math.abs(px6.px[i0] - px6.px[iNext]);
+      for (let x = 186; x < 216; x += 6) {
+        const j = (y * PW + x) * 4;
+        maxGM = Math.max(maxGM, Math.abs(px6.px[j + 1] - 0.5 * (px6.px[j] + px6.px[j + 2])));
+      }
+    }
+    log('P13 sensorPixel blocks & GM fringe', inBlockDiff === 0 && crossDiff > 500 && maxGM > 10 ? 'blk=0|x=' + crossDiff + '|gm=' + maxGM.toFixed(1) : false); }
   paper.dispose();
 }
 document.getElementById('out').textContent = JSON.stringify(R, null, 1);
