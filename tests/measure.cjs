@@ -87,6 +87,9 @@ const checks = [
   ['P12 Бумага: локальный смаз и баги CIS-сканера', (v) => typeof v['P12 motionBlur>2 & cisBands>0.3'] === 'string'],
   ['P13 Бумага: пикселизация датчика и зелёно-пурпурная ХА', (v) => typeof v['P13 sensorPixel blocks & GM fringe'] === 'string'],
   ['P14 Бумага: бесшовный тайловый PNG >5000 px по X и Y', (v) => typeof v['P14 tiled >5000px X/Y PNG & zero seam (<=2)'] === 'string'],
+  ['P15 Бумага: плоский полутон #d08040 без прогрызов (SD < 8 / < 11)', (v) => typeof v['P15 flat #d08040 patch SD (<8/<11)'] === 'string'],
+  ['P16 Бумага: гладкость dotGain у белого (#fefefe < 6)', (v) => typeof v['P16 dotGain smooth near white (<6)'] === 'number'],
+  ['P17 Бумага: непрерывность plateMisreg (0 -> 0.05)', (v) => typeof v['P17 plateMisreg continuous (<1.5)'] === 'number'],
 ];
 const uiChecks = [
   ['R10 первый кадр сразу после загрузки', (v) => v['R10 nonblack px right after load (>0)'] > 0],
@@ -106,6 +109,7 @@ const uiChecks = [
   ['Экспорт/импорт пресета JSON сохраняет параметры', (v) => v['preset JSON roundtrip'] === true],
   ['VHS OSD рисуется поверх кадра через шейдер (> 200 px)', (v) => v['VHS OSD visible px (>200)'] > 200],
   ['Пакетный ZIP формирует корректный архив PK\\x03\\x04', (v) => v['batch ZIP valid header'] === true],
+  ['Пакетный ZIP выставляет UTF-8 флаг (0x0800) для кириллицы', (v) => v['batch ZIP UTF-8 flag (0x0800)'] === true],
   ['Вкладка «Бумага и печать»: 12 пресетов и рендер 1-bit демо', (v) => v['paper tab active & 12 presets & rendered'] === true],
   ['R6 value поля file сброшен (1)', (v) => v['R6 input value after change #1'] === '""'],
   ['R6 value поля file сброшен (2)', (v) => v['R6 input value after change #2'] === '""'],

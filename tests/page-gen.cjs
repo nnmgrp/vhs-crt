@@ -330,6 +330,43 @@ const M = srcMap(W, H); const top = M.top, bh = M.bh;
     const rx = await checkTiled(5200, 256, 2048, 128);
     const ry = await checkTiled(256, 5200, 128, 2048);
     log('P14 tiled >5000px X/Y PNG & zero seam (<=2)', rx.ok && ry.ok ? rx.w + 'x' + rx.h + '(' + rx.seam + ')|' + ry.w + 'x' + ry.h + '(' + ry.seam + ')' : false); }
+  // P15: плоский цветной полутон (#d08040) под «Тушь на акварельной бумаге» и «Макро 2400 DPI · чистый оттиск» без прогрызов
+  { const fc = document.createElement('canvas'); fc.width = 256; fc.height = 256;
+    const fg = fc.getContext('2d'); fg.fillStyle = '#d08040'; fg.fillRect(0, 0, 256, 256);
+    const patchSd = (presetName) => {
+      const r = prender(fc, PAPER.PRESETS[presetName]);
+      const vs = [];
+      for (let y = 64; y < 192; y += 2) for (let x = 64; x < 192; x += 2) {
+        const i = (y * 256 + x) * 4;
+        vs.push(0.2126 * r.px[i] + 0.7152 * r.px[i + 1] + 0.0722 * r.px[i + 2]);
+      }
+      const mu = vs.reduce((a, b) => a + b, 0) / vs.length;
+      return Math.sqrt(vs.reduce((a, b) => a + (b - mu) * (b - mu), 0) / vs.length);
+    };
+    const sdWc = patchSd('Тушь на акварельной бумаге');
+    const sdMac = patchSd('Макро 2400 DPI · чистый оттиск');
+    log('P15 flat #d08040 patch SD (<8/<11)', sdWc < 8 && sdMac < 11 ? 'wc=' + sdWc.toFixed(2) + '|mac=' + sdMac.toFixed(2) : false); }
+  // P16: гладкость dotGain у белого (#fefefe против #ffffff < 6/255)
+  { const cw = document.createElement('canvas'); cw.width = 128; cw.height = 128;
+    const g1 = cw.getContext('2d'); g1.fillStyle = '#ffffff'; g1.fillRect(0, 0, 128, 128);
+    const rw = prender(cw, { dotGain: 0.6 });
+    const g2 = cw.getContext('2d'); g2.fillStyle = '#fefefe'; g2.fillRect(0, 0, 128, 128);
+    const rn = prender(cw, { dotGain: 0.6 });
+    const wd = diff(rw, rn, 16, 16, 112, 112);
+    log('P16 dotGain smooth near white (<6)', wd < 6 ? wd : false); }
+  // P17: непрерывность plateMisreg (0.0 -> 0.05 на цветном градиенте < 1.5)
+  { const gc = document.createElement('canvas'); gc.width = 256; gc.height = 256;
+    const gg = gc.getContext('2d');
+    const id = gg.createImageData(256, 256);
+    for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) {
+      const i = (y * 256 + x) * 4;
+      id.data[i] = x; id.data[i + 1] = y; id.data[i + 2] = 255 - x; id.data[i + 3] = 255;
+    }
+    gg.putImageData(id, 0, 0);
+    const m0 = prender(gc, { colorMode: 1, plateMisreg: 0.0 });
+    const m05 = prender(gc, { colorMode: 1, plateMisreg: 0.05 });
+    const md = diff(m0, m05, 32, 32, 224, 224);
+    log('P17 plateMisreg continuous (<1.5)', md < 1.5 ? md : false); }
   paper.dispose();
 }
 document.getElementById('out').textContent = JSON.stringify(R, null, 1);
@@ -406,6 +443,12 @@ const ui = `<pre id="uiout">PENDING</pre><script>
   const zb = window.__vhsTools.makeZip([{ name: 'a.png', data: new Uint8Array([1, 2, 3, 4]) }]);
   const zhead = new Uint8Array(await zb.slice(0, 4).arrayBuffer());
   R['batch ZIP valid header'] = zhead[0] === 0x50 && zhead[1] === 0x4b && zhead[2] === 0x03 && zhead[3] === 0x04;
+  const zu = window.__vhsTools.makeZip([{ name: 'арт-1.png', data: new Uint8Array([1, 2, 3]) }]);
+  const zub = new Uint8Array(await zu.arrayBuffer());
+  const zdv = new DataView(zub.buffer);
+  const nbLen = zdv.getUint16(26, true);
+  const cdOff = 30 + nbLen + 3;
+  R['batch ZIP UTF-8 flag (0x0800)'] = (zdv.getUint16(6, true) & 0x0800) === 0x0800 && (zdv.getUint16(cdOff + 8, true) & 0x0800) === 0x0800;
   // Переключение на вкладку «Бумага и печать»
   document.getElementById('tab-paper').click();
   const pPresetsCnt = document.querySelectorAll('#p-presets button').length;

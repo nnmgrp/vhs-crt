@@ -90,7 +90,7 @@
     common: [
       ['mix', 'Интенсивность', 0, 1, 0.01],
       ['seed', 'Зонд бумаги', 0, 99999, 1],
-      ['colorMode', 'Цветность (0 ч/б · 1 цвет · 2 дуотон)', 0, 2, 1],
+      ['colorMode', 'Цветность (0 ч/б ↔ 1 цвет ↔ 2 дуотон)', 0, 2, 0.01],
     ],
     paper: [
       ['paperTone', 'Тон (0 бел · 1 крем · 2 газ · 3 senkashi)', 0, 3, 0.05],
@@ -158,10 +158,14 @@
     inp.value = paramsObj[name];
     inp.setAttribute('aria-label', label);
     inp.addEventListener('input', () => {
-      if (name === 'mix' && comparing) {
-        comparing = false;
-        cmpBtn.classList.remove('active');
-        cmpBtn.textContent = 'Сравнить: до';
+      if (comparing) {
+        if (name === 'mix') {
+          comparing = false;
+          cmpBtn.classList.remove('active');
+          cmpBtn.textContent = 'Сравнить: до';
+        } else {
+          setCompare(false);
+        }
       }
       paramsObj[name] = parseFloat(inp.value);
       v.textContent = fmt(paramsObj[name], step);
@@ -321,9 +325,16 @@
     }
     cmpBtn.classList.toggle('active', comparing);
     cmpBtn.textContent = comparing ? 'Показан оригинал' : 'Сравнить: до';
+    const mixEl = document.querySelector(`.slider[data-tab="${activeTab}"][data-param="mix"]`);
+    if (mixEl) {
+      const inp = mixEl.querySelector('input');
+      inp.value = par.mix;
+      mixEl.querySelector('.lbl span:last-child').textContent = fmt(par.mix, parseFloat(inp.step));
+    }
     activeEngine().render();
   }
   cmpBtn.addEventListener('click', () => setCompare(!comparing));
+  window.addEventListener('blur', () => { if (comparing) setCompare(false); });
   document.addEventListener('keydown', (e) => {
     const el = document.activeElement;
     const busy = el && (el.tagName === 'BUTTON' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.tagName === 'SUMMARY' || (el.tagName === 'INPUT' && el.type !== 'range'));
@@ -379,6 +390,7 @@
   let currentSource = null;
   let userLoaded = false;
   let backSource = null;
+  let autoBackSource = null;
   let exporter = null;
 
   function composeVhsSource(source) {
@@ -424,6 +436,22 @@
     return c;
   }
 
+  function drawOrigView() {
+    if (!origView || !currentSource || !cwrap || !cwrap.classList.contains('split-on')) return;
+    const eng = activeEngine();
+    origView.width = eng.size.w;
+    origView.height = eng.size.h;
+    const og = origView.getContext('2d');
+    og.clearRect(0, 0, origView.width, origView.height);
+    if (activeTab === 'paper' && paperCropMode && cropRect) {
+      og.imageSmoothingEnabled = false;
+      og.drawImage(currentSource, cropRect.x, cropRect.y, cropRect.width, cropRect.height, 0, 0, origView.width, origView.height);
+    } else {
+      og.imageSmoothingEnabled = true;
+      og.drawImage(currentSource, 0, 0, origView.width, origView.height);
+    }
+  }
+
   function showImage() {
     const eng = activeEngine();
     empty.classList.remove('show');
@@ -442,19 +470,7 @@
     }
     stage.style.setProperty('--cw', eng.size.w + 'px');
     stage.style.setProperty('--ch', eng.size.h + 'px');
-    if (origView && currentSource) {
-      origView.width = eng.size.w;
-      origView.height = eng.size.h;
-      const og = origView.getContext('2d');
-      og.clearRect(0, 0, origView.width, origView.height);
-      if (activeTab === 'paper' && paperCropMode && cropRect) {
-        og.imageSmoothingEnabled = false;
-        og.drawImage(currentSource, cropRect.x, cropRect.y, cropRect.width, cropRect.height, 0, 0, origView.width, origView.height);
-      } else {
-        og.imageSmoothingEnabled = true;
-        og.drawImage(currentSource, 0, 0, origView.width, origView.height);
-      }
-    }
+    drawOrigView();
     if (pending) { cancelAnimationFrame(pending); pending = 0; }
     eng.render();
   }
@@ -468,9 +484,17 @@
       const ox = Math.round(cropCenter.x * Math.max(0, w0 - cw));
       const oy = Math.round(cropCenter.y * Math.max(0, h0 - ch));
       cropRect = paperApp.setCrop(source, ox, oy, cw, ch);
+      if (!backSource && autoBackSource !== source) {
+        paperApp.setBackImage(source);
+        autoBackSource = source;
+      }
     } else {
       cropRect = null;
       paperApp.setImage(source, 2400);
+      if (!backSource && autoBackSource) {
+        paperApp.setBackImage(null);
+        autoBackSource = null;
+      }
     }
   }
 
@@ -556,6 +580,7 @@
   /* Панорамирование сцены мышью при зуме ИЛИ перемещение окна 1:1 кропа по большому листу */
   let panState = null;
   let cropDrag = null;
+  let cropRaf = 0;
   stage.addEventListener('pointerdown', (e) => {
     if (cwrap.classList.contains('split-on')) return;
     if (activeTab === 'paper' && paperCropMode && cropRect && !stage.classList.contains('zoomed') && currentSource) {
@@ -577,8 +602,15 @@
       const ry = Math.max(1, h0 - (cropRect ? cropRect.height : 1600));
       cropCenter.x = Math.max(0, Math.min(1, cropDrag.cx - (e.clientX - cropDrag.x) * 3 / rx));
       cropCenter.y = Math.max(0, Math.min(1, cropDrag.cy - (e.clientY - cropDrag.y) * 3 / ry));
-      applyPaperSource(currentSource);
-      showImage();
+      if (!cropRaf) {
+        cropRaf = requestAnimationFrame(() => {
+          cropRaf = 0;
+          if (currentSource && activeTab === 'paper' && paperCropMode) {
+            applyPaperSource(currentSource);
+            showImage();
+          }
+        });
+      }
       return;
     }
     if (!panState) return;
@@ -602,6 +634,7 @@
     splitBtn.addEventListener('click', () => {
       const on = cwrap.classList.toggle('split-on');
       splitBtn.classList.toggle('active', on);
+      if (on) drawOrigView();
     });
     cwrap.addEventListener('pointerdown', (e) => {
       if (!cwrap.classList.contains('split-on')) return;
@@ -636,6 +669,20 @@
     }
     return JSON.stringify(out);
   }
+  const VHS_BOUNDS = {
+    ...Object.fromEntries(Object.values(VHS_CONTROLS).flat().map(([n, , min, max]) => [n, [min, max]])),
+    colorSpace: [0, 1],
+    scanCount: [120, 625],
+  };
+  const PAPER_BOUNDS = {
+    ...Object.fromEntries(Object.values(PAPER_CONTROLS).flat().map(([n, , min, max]) => [n, [min, max]])),
+    simDpi: [150, 4800],
+    oneBitMode: [0, 1],
+  };
+  const clampBound = (bounds, k, val) => {
+    const b = bounds[k];
+    return b ? Math.max(b[0], Math.min(b[1], val)) : val;
+  };
   function importPresetJson(raw, tab) {
     const obj = JSON.parse(raw);
     if (!obj || typeof obj !== 'object') throw new Error('Ожидался JSON-объект');
@@ -643,12 +690,12 @@
     const t = tab || (obj.mode === 'paper' ? 'paper' : activeTab);
     if (t === 'paper') {
       for (const k of Object.keys(PAPER_DEFAULTS)) {
-        if (typeof obj[k] === 'number' && Number.isFinite(obj[k])) PP[k] = obj[k];
+        if (typeof obj[k] === 'number' && Number.isFinite(obj[k])) PP[k] = clampBound(PAPER_BOUNDS, k, obj[k]);
       }
       paperPresetBox.querySelectorAll('button').forEach((x) => x.classList.remove('active'));
     } else {
       for (const k of Object.keys(DEFAULTS)) {
-        if (k !== 'time' && typeof obj[k] === 'number' && Number.isFinite(obj[k])) P[k] = obj[k];
+        if (k !== 'time' && typeof obj[k] === 'number' && Number.isFinite(obj[k])) P[k] = clampBound(VHS_BOUNDS, k, obj[k]);
       }
       if (obj.std === 'PAL' || obj.std === 'NTSC') { std = obj.std; syncStd(); }
       presetBox.querySelectorAll('button').forEach((x) => x.classList.remove('active'));
@@ -705,6 +752,7 @@
   pBackBtn?.addEventListener('click', () => {
     if (backSource) {
       backSource = null;
+      autoBackSource = null;
       paperApp.setBackImage(null);
       pBackBtn.textContent = 'Оборот';
       pBackBtn.classList.remove('active');
@@ -721,6 +769,7 @@
     const img = new Image();
     img.onload = () => {
       backSource = img;
+      autoBackSource = null;
       paperApp.setBackImage(img);
       pBackBtn.textContent = 'Оборот ✓';
       pBackBtn.classList.add('active');
@@ -740,6 +789,7 @@
     if (activeTab === 'paper') {
       Object.assign(PP, PAPER_DEFAULTS);
       backSource = null;
+      autoBackSource = null;
       paperApp.setBackImage(null);
       if (pBackBtn) { pBackBtn.textContent = 'Оборот'; pBackBtn.classList.remove('active'); }
       paperPresetBox.querySelectorAll('button').forEach((x) => x.classList.remove('active'));
@@ -962,6 +1012,7 @@
       const lv = new DataView(lh);
       lv.setUint32(0, 0x04034b50, true);
       lv.setUint16(4, 20, true);
+      lv.setUint16(6, 0x0800, true);
       lv.setUint32(14, crc, true);
       lv.setUint32(18, data.length, true);
       lv.setUint32(22, data.length, true);
@@ -973,6 +1024,7 @@
       cv.setUint32(0, 0x02014b50, true);
       cv.setUint16(4, 20, true);
       cv.setUint16(6, 20, true);
+      cv.setUint16(8, 0x0800, true);
       cv.setUint32(16, crc, true);
       cv.setUint32(20, data.length, true);
       cv.setUint32(24, data.length, true);
@@ -1034,21 +1086,23 @@
       const entries = [];
       const seen = new Set();
       const suffix = tabSnap === 'paper' ? '-paper' : '-vhs';
-      const baseSeed = activeParams().seed;
+      const paramsSnap = tabSnap === 'paper' ? { ...PP } : { ...P };
+      const backSnap = backSource;
+      const baseSeed = paramsSnap.seed;
       for (let i = 0; i < files.length; i++) {
         if (batchCancelled) break;
         imeta.textContent = 'Пакет: ' + (i + 1) + ' / ' + files.length + '…';
         const img = await decodeFile(files[i]);
         let blob;
         if (tabSnap === 'paper') {
-          Object.assign(batchEx.params, PP);
+          Object.assign(batchEx.params, paramsSnap);
           if (randSeed) batchEx.params.seed = ((baseSeed + i * 7919) % 99991) + 1;
-          blob = await batchEx.exportFullPng(img, backSource, (d, t) => {
+          blob = await batchEx.exportFullPng(img, backSnap, (d, t) => {
             imeta.textContent = 'Пакет ' + (i + 1) + '/' + files.length + ' · тайл ' + d + '/' + t + '…';
           });
         } else {
           batchEx.setImage(composeVhsSource(img), 4096);
-          Object.assign(batchEx.params, P);
+          Object.assign(batchEx.params, paramsSnap);
           if (randSeed) batchEx.params.seed = ((baseSeed + i * 7919) % 99991) + 1;
           blob = await batchEx.toBlob('image/png');
         }
