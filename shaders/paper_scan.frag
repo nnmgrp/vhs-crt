@@ -96,17 +96,19 @@ void main() {
   }
 
   uint seed = uint(max(p_time.w, 0.0)) + 1u;
-  float dpi_k = clamp(p_time.z / 600.0, 0.4, 5.0);
-  float fscale = max(0.3, paper_a.w) * dpi_k;
 
   /* Глобальные координаты листа (для бесшовного тайлового рендера 2400 DPI 10000+ px) */
   vec2 tile_off = p_tile.xy;
   vec2 full_res = max(p_tile.zw, res);
   vec2 full_texel = 1.0 / full_res;
+  float ref_k = clamp(min(full_res.x, full_res.y) / 1400.0, 0.45, 16.0);
+  float dpi_k = clamp(sqrt(max(p_time.z, 150.0) / 600.0), 0.7, 2.2);
+  float fscale = max(0.5, paper_a.w) * ref_k * dpi_k;
   vec2 gp = (tile_off + uv * res) / full_res;
 
-  /* Геометрия скана: лёгкий перекос листа (skew) и изгиб страницы у корешка переплёта */
-  float skew_deg = clamp(scan_a.z, -2.5, 2.5);
+  /* Геометрия скана: лёгкий перекос листа (skew) и изгиб страницы у корешка переплёта,
+     плавно масштабируются по mix_amt для отсутствия двоения на 0 < mix < 1 */
+  float skew_deg = clamp(scan_a.z, -2.5, 2.5) * mix_amt;
   if (abs(skew_deg) > 0.001) {
     float ang = skew_deg * 0.01745329;
     float ca = cos(ang);
@@ -118,13 +120,14 @@ void main() {
 
   float g_side = p_ctrl.z;
   float g_dist = (g_side > 0.2) ? (1.0 - gp.x) : ((g_side < -0.2) ? gp.x : min(gp.x, 1.0 - gp.x));
-  float g_zone = smoothstep(0.24, 0.0, g_dist);
-  float g_curl = clamp(scan_a.y, 0.0, 1.0);
+  float g_zone = 1.0 - smoothstep(0.0, 0.24, g_dist);
+  float g_curl = clamp(scan_a.y, 0.0, 1.0) * mix_amt;
   if (g_curl > 0.001) {
     float sign_x = (g_side > 0.2) ? -1.0 : ((g_side < -0.2) ? 1.0 : ((gp.x < 0.5) ? 1.0 : -1.0));
     gp.x += sign_x * g_zone * g_zone * g_curl * 0.045;
     gp.y += (gp.y - 0.5) * g_zone * g_zone * g_curl * 0.035;
   }
+  vec2 gp_geom = gp;
 
   /* Баги CIS-сканирования: горизонтальные швы сбоя шагового двигателя (сдвиг/сжатие строки + ступенька экспозиции) */
   float cis_bands = clamp(scan_c.y, 0.0, 1.0);
@@ -221,10 +224,10 @@ void main() {
   vec4 blr = texture(u_blur, pc_ink);
   vec3 press_rgb = press.rgb;
 
-  /* Оптическая PSF сканера поверх печати (бархатистый край без ступенек) */
-  float scan_soft = clamp(ink_a.x * 0.58 + ink_a.y * 0.65, 0.0, 0.94);
+  /* Оптическая PSF сканера поверх печати (бархатистый край без избыточного мыла) */
+  float scan_soft = clamp(ink_a.x * 0.22 + ink_a.y * 0.18, 0.0, 0.45);
   if (scan_soft > 0.001) {
-    vec2 so = vec2(max(1.0, max(min(2.6, dpi_k * 0.65), sensor_px * 0.85))) * texel;
+    vec2 so = vec2(max(1.0, min(1.6, ref_k * dpi_k * 0.6))) * texel;
     vec2 so7 = so * 0.7071;
     vec3 s_blur = (
       press_rgb * 0.24 +
@@ -237,7 +240,7 @@ void main() {
        texture(u_src, clamp(pc_ink + vec2( so7.x, -so7.y), texel, 1.0 - texel)).rgb +
        texture(u_src, clamp(pc_ink + vec2(-so7.x, -so7.y), texel, 1.0 - texel)).rgb) * 0.07
     );
-    press_rgb = mix(press_rgb, s_blur, scan_soft * 0.88);
+    press_rgb = mix(press_rgb, s_blur, scan_soft);
   }
 
   /* Локальное пятнистое размытие «как в движении» / потеря фокуса CIS при неплотном прижиме листа */
@@ -308,10 +311,10 @@ void main() {
   p_col = clamp(p_col * fib_mod, 0.0, 1.0);
 
   /* Эффект Юла–Нильсена (оптическая ловушка света в бумаге между плотными точками растра):
-     просветы между близкими чёрными точками темнеют к мягкому серому, как на реальном скане */
+     темнит только просветы бумаги между точками, не трогая сплошные заливки */
   float trap_amt = clamp(ink_a.x * 0.78 + ink_b.w * 0.55, 0.0, 1.0);
   if (trap_amt > 0.001) {
-    float local_trap = clamp(blr.a * (1.0 - press.a * 0.25), 0.0, 1.0);
+    float local_trap = clamp(blr.a * (1.0 - press.a), 0.0, 1.0);
     p_col *= (1.0 - local_trap * trap_amt * 0.38);
   }
 
@@ -328,10 +331,10 @@ void main() {
   vec3 ink_lifted = press_rgb * (1.0 - ilift) + ilift * vec3(1.0, 0.96, 0.91);
   vec3 lin = to_linear(p_col) * to_linear(ink_lifted);
 
-  /* Войлочная текстура волокон и 3D-тиснение, просвечивающие поверх матовой чёрной туши */
+  /* Войлочная текстура волокон и 3D-тиснение поверх туши без искусственного засвета чёрного */
   if (fstr > 0.001 || bump > 0.001 || emboss > 0.001) {
-    float ink_fib = (pmap.r - 0.44) * 0.062 * fstr + dh * 0.042 * bump + emb_lit * 0.058 * emboss;
-    lin = max(lin + vec3(1.0, 0.96, 0.92) * ink_fib * press.a, vec3(0.0));
+    float ink_fib = (pmap.r - 0.50) * 0.032 * fstr + dh * 0.028 * bump + emb_lit * 0.038 * emboss;
+    lin = max(lin * (1.0 + ink_fib * 2.0 * press.a) + vec3(1.0, 0.96, 0.92) * max(ink_fib, 0.0) * 0.30 * press.a, vec3(0.0));
   }
   /* Мелкая рыжая щепа частично заметна даже на поверхности тёмной краски (как на макро-скане) */
   if (pmap.a > 0.05 && press.a > 0.2) {
@@ -362,7 +365,7 @@ void main() {
 
   /* Тень корешка переплёта и неравномерность лампы планшетного сканера */
   float g_sh = clamp(scan_a.x, 0.0, 1.0);
-  if (g_sh > 0.001) {
+  if (g_sh > 0.001 && g_zone > 0.0001) {
     lin *= 1.0 - g_sh * 0.68 * pow(g_zone, 1.65);
   }
   float lvig = clamp(scan_a.w, 0.0, 1.0);
@@ -417,7 +420,8 @@ void main() {
   float sheet_mask = smoothstep(-0.001, 0.001, min(in_b.x, in_b.y));
   col = mix(vec3(0.14, 0.14, 0.15), col, sheet_mask);
 
-  vec3 orig = texture(u_orig, uv).rgb;
+  vec2 orig_uv = clamp((gp_geom * full_res - tile_off) / res, texel * 0.5, 1.0 - texel * 0.5);
+  vec3 orig = texture(u_orig, orig_uv).rgb;
   col = mix(orig, col, mix_amt);
   frag_color = vec4(clamp(col, 0.0, 1.0), 1.0);
 }

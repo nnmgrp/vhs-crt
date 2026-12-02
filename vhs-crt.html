@@ -1303,42 +1303,53 @@ vec2 rot2(vec2 v, float ca, float sa) {
 
 void main() {
   vec2 res = max(p_time.xy, vec2(1.0));
+  vec2 full_res = max(p_tile.zw, res);
   vec2 uv = clamp(v_uv, 0.0, 1.0);
   /* Глобальные пиксельные координаты на полном листе — бесшовность тайлов на 2400 DPI */
   vec2 frag = p_tile.xy + uv * res;
   uint seed = uint(max(p_time.w, 0.0)) + 1u;
 
-  float dpi_k = clamp(p_time.z / 600.0, 0.4, 5.0);
-  float fscale = max(0.3, paper_a.w) * dpi_k;
+  float ref_k = clamp(min(full_res.x, full_res.y) / 1400.0, 0.45, 16.0);
+  float dpi_k = clamp(sqrt(max(p_time.z, 150.0) / 600.0), 0.7, 2.2);
+  float fscale = max(0.5, paper_a.w) * ref_k * dpi_k;
   float aniso = clamp(paper_b.x, 0.0, 1.0);
 
-  /* R: полностью процедурный «войлок» с пятнистой выраженностью волокон и глубоким тиснением */
-  vec2 stretch = vec2(1.0, 1.0 / (1.0 + 1.8 * aniso));
-  float n_sheet = vnoise(frag / (38.0 * fscale), seed, 11u);
+  /* R: полностью процедурный «войлок» + морфология акварельной бумаги при высоком emboss и низком aniso */
+  vec2 fiber_stretch = vec2(1.0, 1.0 / (1.0 + 7.5 * aniso));
+  float n_sheet = vnoise(frag / max(2.0, 38.0 * fscale), seed, 11u);
   /* Пятнистая карта выраженности: местами волокна и рельеф бумаги заметно глубже, местами глаже */
-  float prom_raw = vnoise(frag / (54.0 * fscale), seed, 5u) * 0.62
-                 + vnoise(frag / (20.0 * fscale), seed, 7u) * 0.38;
+  float prom_raw = vnoise(frag / max(2.0, 54.0 * fscale), seed, 5u) * 0.62
+                 + vnoise(frag / max(2.0, 20.0 * fscale), seed, 7u) * 0.38;
   float patch_prom = mix(0.45, 1.48, smoothstep(0.18, 0.84, prom_raw));
   /* Лёгкий domain-warp сгибает волокна, убирая искусственные прямые штрихи */
   vec2 warp = vec2(
-    vnoise(frag / (5.5 * fscale), seed, 13u) - 0.5,
-    vnoise(frag / (5.5 * fscale), seed, 19u) - 0.5
+    vnoise(frag / max(2.0, 5.5 * fscale), seed, 13u) - 0.5,
+    vnoise(frag / max(2.0, 5.5 * fscale), seed, 19u) - 0.5
   ) * (3.2 * fscale);
   vec2 fw = frag + warp;
-  float clump = vnoise(fw / (2.4 * fscale), seed, 17u);
-  float f1 = vnoise((rot2(fw, 1.000,  0.000) * stretch * vec2(1.0, 0.50)) / (1.25 * fscale), seed, 23u);
-  float f2 = vnoise((rot2(fw, 0.500,  0.866) * vec2(1.0, 0.50)) / (1.20 * fscale), seed, 29u);
-  float f3 = vnoise((rot2(fw, -0.500, 0.866) * vec2(1.0, 0.50)) / (1.15 * fscale), seed, 33u);
-  float ridge1 = 1.0 - abs(f1 - 0.5) * 2.0;
-  float ridge2 = 1.0 - abs(f2 - 0.5) * 2.0;
-  float ridge3 = 1.0 - abs(f3 - 0.5) * 2.0;
-  float n_micro = vnoise(frag / max(1.0, 0.72 * fscale), seed, 31u);
-  float h_base = n_sheet * 0.10 + clump * 0.24 + ridge1 * 0.17 + ridge2 * 0.17 + ridge3 * 0.16 + n_micro * 0.16;
+  float clump = vnoise(fw / max(2.0, 2.4 * fscale), seed, 17u);
+  float f1 = vnoise((rot2(fw, 1.000,  0.000) * fiber_stretch) / max(2.0, 2.4 * fscale), seed, 23u);
+  float f2 = vnoise((rot2(fw, 0.866,  0.500) * mix(vec2(1.0, 0.4), fiber_stretch, 0.65)) / max(2.0, 2.2 * fscale), seed, 29u);
+  float f3 = vnoise((rot2(fw, 0.866, -0.500) * mix(vec2(1.0, 0.4), fiber_stretch, 0.65)) / max(2.0, 2.1 * fscale), seed, 33u);
+  /* Центрирование гребней: E[abs(f - 0.5) * 2] ≈ 0.31, поэтому центр на 0.69 */
+  float ridge1 = clamp(0.5 + (0.69 - abs(f1 - 0.5) * 2.0) * 1.35, 0.0, 1.0);
+  float ridge2 = clamp(0.5 + (0.69 - abs(f2 - 0.5) * 2.0) * 1.35, 0.0, 1.0);
+  float ridge3 = clamp(0.5 + (0.69 - abs(f3 - 0.5) * 2.0) * 1.35, 0.0, 1.0);
+  float n_micro = vnoise(frag / max(2.0, 0.72 * fscale), seed, 31u);
+
+  float cell_scale = max(4.5, 9.0 * fscale);
+  vec2 wp_cell = (frag + warp * 0.7) / cell_scale;
+  float cold_press = vnoise(wp_cell, seed ^ 0x13579bdfu, 191u) * 0.55
+                   + vnoise(wp_cell * 2.1, seed ^ 0x2468ace0u, 193u) * 0.30
+                   + vnoise(wp_cell * 0.45, seed ^ 0x369cf258u, 197u) * 0.15;
+  float wc_morph = clamp(paper_c.y * (1.0 - aniso), 0.0, 1.0);
+  float h_felt = n_sheet * 0.12 + clump * 0.22 + ridge1 * 0.22 + ridge2 * 0.16 + ridge3 * 0.14 + n_micro * 0.14;
+  float h_base = mix(h_felt, cold_press, wc_morph * 0.75);
   float height = clamp(0.5 + (h_base - 0.5) * patch_prom, 0.0, 1.0);
 
   /* G: капиллярная впитываемость (сильнее вдоль переплетённых волокон и микропор) */
-  float cap1 = vnoise((fw * stretch) / (1.65 * fscale), seed ^ 0x517cc1b7u, 37u);
-  float cap2 = vnoise(rot2(fw, 0.500, -0.866) * vec2(1.0, 0.55) / (2.2 * fscale), seed ^ 0x27d4eb2du, 41u);
+  float cap1 = vnoise((fw * mix(vec2(1.0, 0.5), fiber_stretch, 0.5)) / max(2.0, 1.65 * fscale), seed ^ 0x517cc1b7u, 37u);
+  float cap2 = vnoise(rot2(fw, 0.500, -0.866) * vec2(1.0, 0.55) / max(2.0, 2.2 * fscale), seed ^ 0x27d4eb2du, 41u);
   float absorb = clamp(0.5 + (((1.0 - height) * 0.42 + cap1 * 0.34 + cap2 * 0.24) - 0.5) * mix(0.7, 1.25, smoothstep(0.2, 0.8, prom_raw)), 0.0, 1.0);
 
   /* B: карта потерь переноса — мелкие волокнистые просветы/микропоры + полосы сухого валика */
@@ -1346,17 +1357,17 @@ void main() {
   float skip_amt = clamp(ink_b.y, 0.0, 1.0);
   float void_m = 0.0;
   if (pin_amt > 0.001) {
-    float p_fine = vnoise(frag / max(1.0, 1.35 * fscale), seed ^ 0x9e3779b9u, 43u);
-    float p_fib = vnoise((rot2(frag, 0.74, -0.67) * vec2(1.0, 0.32)) / (2.4 * fscale), seed ^ 0x85ebca6bu, 47u);
+    float p_fine = vnoise(frag / max(2.0, 1.35 * fscale), seed ^ 0x9e3779b9u, 43u);
+    float p_fib = vnoise((rot2(frag, 0.74, -0.67) * vec2(1.0, 0.32)) / max(2.0, 2.4 * fscale), seed ^ 0x85ebca6bu, 47u);
     float pit = p_fine * 0.56 + p_fib * 0.44;
     float p_thr = 0.86 - 0.30 * pin_amt;
     void_m = max(void_m, smoothstep(p_thr, p_thr + 0.14, pit) * (0.38 + 0.62 * pin_amt));
   }
   if (skip_amt > 0.001) {
     /* Полосы сухого валика (вдоль проката Y) + пятна пыли на офсетной пластине */
-    float band_x = vnoise(vec2(frag.x / (18.0 * fscale), frag.y / (220.0 * fscale)), seed ^ 0xc2b2ae35u, 53u);
-    float patch_s = vnoise(frag / (24.0 * fscale), seed ^ 0x27d4eb2du, 59u);
-    float detail_s = vnoise(frag / (5.5 * fscale), seed ^ 0x165667b1u, 61u);
+    float band_x = vnoise(vec2(frag.x / max(2.0, 18.0 * fscale), frag.y / max(2.0, 220.0 * fscale)), seed ^ 0xc2b2ae35u, 53u);
+    float patch_s = vnoise(frag / max(2.0, 24.0 * fscale), seed ^ 0x27d4eb2du, 59u);
+    float detail_s = vnoise(frag / max(2.0, 5.5 * fscale), seed ^ 0x165667b1u, 61u);
     float skip_raw = band_x * 0.52 + patch_s * 0.30 + detail_s * 0.18;
     float s_thr = 0.84 - 0.28 * skip_amt;
     void_m = max(void_m, smoothstep(s_thr, s_thr + 0.14, skip_raw) * (0.50 + 0.50 * skip_amt));
@@ -1393,15 +1404,15 @@ void main() {
     uint sy = uint(max(sfc.y, 0.0));
     uint sh = sx * 2246822519u ^ sy * 3266489917u ^ (seed * 668265263u);
     if (rnd(sh, 101u) < splinter_amt * 0.34) {
-      vec2 off = (vec2(rnd(sh, 103u), rnd(sh, 107u)) - 0.5) * 0.58;
+      vec2 off = (vec2(rnd(sh, 103u), rnd(sh, 107u)) - 0.5) * 0.46;
       vec2 dv = sfl - off;
       float ang = rnd(sh, 109u) * 6.283185;
       vec2 rv = rot2(dv, cos(ang), sin(ang));
-      /* Лёгкий изгиб волокна-пылинки (дуга) */
-      rv.y += rv.x * rv.x * (rnd(sh, 113u) - 0.5) * 3.8;
+      /* Лёгкий изгиб волокна-пылинки (дуга не выходит за границы ячейки) */
+      rv.y += rv.x * rv.x * (rnd(sh, 113u) - 0.5) * 2.2;
       float is_chip = step(0.68, rnd(sh, 127u));
-      float half_len = mix(0.14 + 0.16 * rnd(sh, 131u), 0.05 + 0.05 * rnd(sh, 137u), is_chip);
-      float half_w = mix(0.012 + 0.012 * rnd(sh, 139u), 0.028 + 0.025 * rnd(sh, 149u), is_chip);
+      float half_len = mix(0.10 + 0.10 * rnd(sh, 131u), 0.04 + 0.05 * rnd(sh, 137u), is_chip);
+      float half_w = mix(0.012 + 0.010 * rnd(sh, 139u), 0.024 + 0.020 * rnd(sh, 149u), is_chip);
       vec2 q = vec2(max(abs(rv.x) - half_len, 0.0), abs(rv.y));
       float d = length(q / vec2(half_w, half_w));
       float sp = (1.0 - smoothstep(0.45, 1.0, d)) * (0.48 + 0.52 * rnd(sh, 151u));
@@ -1458,8 +1469,10 @@ void main() {
     return;
   }
 
-  float dpi_k = clamp(p_time.z / 600.0, 0.4, 5.0);
-  float fscale = max(0.3, paper_a.w) * dpi_k;
+  vec2 full_res = max(p_tile.zw, res);
+  float ref_k = clamp(min(full_res.x, full_res.y) / 1400.0, 0.45, 16.0);
+  float dpi_k = clamp(sqrt(max(p_time.z, 150.0) / 600.0), 0.7, 2.2);
+  float fscale = max(0.5, paper_a.w) * ref_k * dpi_k;
   float dot_gain = clamp(ink_a.x, 0.0, 1.0);
   float feather = clamp(ink_a.y, 0.0, 1.0);
   float edge_chew = clamp(paper_c.z, 0.0, 1.0);
@@ -1511,30 +1524,29 @@ void main() {
     ink_rgb = mix(ink_rgb, c_avg, soft_w);
 
     if (dot_gain > 0.001) {
-      /* Нелинейное расширение растра по кривой впитываемости: чистое белое (ink=0) остаётся 0 */
+      /* Гладкая параболическая кривая растискивания (ISO TVI) без разрыва у нуля */
       vec3 d_k = clamp(1.0 - ink_rgb, 0.0, 1.0);
-      float g_exp = max(0.30, 1.0 - dot_gain * (0.48 + 0.34 * absorb));
-      vec3 gained = vec3(
-        pow(max(d_k.r, 1e-5), g_exp),
-        pow(max(d_k.g, 1e-5), g_exp),
-        pow(max(d_k.b, 1e-5), g_exp)
-      ) * step(vec3(0.002), d_k);
-      ink_rgb = clamp(1.0 - gained, 0.0, 1.0);
+      float gain_k = dot_gain * (0.45 + 0.25 * absorb);
+      vec3 tvi = d_k + gain_k * d_k * (1.0 - d_k);
+      ink_rgb = clamp(1.0 - tvi, 0.0, 1.0);
     }
 
-    /* Обгрызанный край узора (edgeChew): сухие гребни целлюлозы выгрызают куски контура растра,
-       а капиллярные впадины вытягивают мелкие заусенцы — ломает идеальные окружности 1-bit */
+    /* Обгрызанный край узора (edgeChew): 1-bit получает шумный край на средних значениях,
+       а цветные полутона грызутся строго по реальному градиенту яркости/цвета */
     if (edge_chew > 0.001) {
       float k_now = 1.0 - luma709(ink_rgb);
       float k_avg = 1.0 - luma709(c_avg);
-      float edge_z = clamp(abs(k_now - k_avg) * 3.4 + 3.6 * k_now * (1.0 - k_now), 0.0, 1.0);
+      float grad_l = abs(k_now - k_avg);
+      float grad_c = length(ink_rgb - c_avg);
+      float is_1bit = step(0.5, p_ctrl.y);
+      float edge_z = clamp(max(grad_l, grad_c * 0.8) * 4.5 + is_1bit * 3.6 * k_now * (1.0 - k_now), 0.0, 1.0);
       if (edge_z > 0.005) {
         vec2 eo = max(1.0, fscale * 1.15) * texel;
         float h_near = texture(u_paper, clamp(uv + vec2(eo.x, -eo.y * 0.7), texel, 1.0 - texel)).r;
         float g_near = texture(u_paper, clamp(uv + vec2(-eo.x * 0.8, eo.y), texel, 1.0 - texel)).g;
         float dry_ridge = smoothstep(0.50, 0.82, pm.r * 0.52 + h_near * 0.28 + (1.0 - absorb) * 0.20);
         float wet_wick  = smoothstep(0.54, 0.86, absorb * 0.58 + g_near * 0.42);
-        float delta_k = (-dry_ridge * 0.76 + wet_wick * 0.42 * smoothstep(0.08, 0.36, k_avg)) * edge_chew * edge_z;
+        float delta_k = (-dry_ridge * 0.55 + wet_wick * 0.35 * smoothstep(0.08, 0.36, k_avg)) * edge_chew * edge_z;
         float k_chew = clamp(k_now + delta_k, 0.0, 1.0);
         if (k_now > 0.008) {
           ink_rgb = clamp(mix(vec3(1.0), ink_rgb, k_chew / k_now), 0.0, 1.0);
@@ -1547,45 +1559,50 @@ void main() {
     /* Неравномерность пропечатки каждой точки растра от волокна целлюлозы под ней */
     if (feather > 0.001 || dot_gain > 0.001) {
       float k_loc = 1.0 - luma709(ink_rgb);
-      float dot_var = (absorb - 0.50) * 0.42 * clamp(feather + dot_gain * 0.5, 0.0, 1.0);
+      float dot_var = (absorb - 0.50) * 0.20 * clamp(feather + dot_gain * 0.5, 0.0, 1.0);
       float k_mod = clamp(k_loc * (1.0 + dot_var), 0.0, 1.0);
       if (k_loc > 0.01) {
-        ink_rgb = mix(vec3(1.0), ink_rgb, k_mod / k_loc);
+        ink_rgb = clamp(mix(vec3(1.0), ink_rgb, k_mod / k_loc), 0.0, 1.0);
       }
     }
 
     if (pooling > 0.001) {
-      /* Сгущение пигмента по внутреннему краю заливки и лёгкое осветление середины */
+      /* Сгущение пигмента по внутреннему и цветовому краю, грануляция во впадинах высоты и осветление середины */
       float k_now = 1.0 - luma709(ink_rgb);
       float k_avg = 1.0 - luma709(c_avg);
-      float edge_ring = clamp((k_now - k_avg) * 2.6, 0.0, 1.0) * smoothstep(0.08, 0.45, k_now);
+      float c_edge = length(ink_rgb - c_avg) * smoothstep(0.06, 0.25, k_now);
+      float edge_ring = clamp(max(k_now - k_avg, c_edge * 0.85) * 2.6, 0.0, 1.0) * smoothstep(0.08, 0.45, k_now);
       float inner_flat = smoothstep(0.55, 0.96, k_avg) * (1.0 - edge_ring);
-      float mod_k = 1.0 + pooling * (0.28 * edge_ring - 0.14 * inner_flat * (0.4 + 0.6 * pm.r));
+      float gran = (0.5 - pm.r) * 0.32 * smoothstep(0.05, 0.55, k_now) * (1.0 - smoothstep(0.75, 1.0, k_now));
+      float mod_k = 1.0 + pooling * (0.28 * edge_ring + gran - 0.14 * inner_flat * (0.4 + 0.6 * pm.r));
       ink_rgb = clamp(1.0 - (1.0 - ink_rgb) * mod_k, 0.0, 1.0);
     }
   }
 
-  /* Режим цветности: 0 = ч/б манга, 1 = цветной офсет/ризограф, 2 = дуотон (ч/б + красный) */
-  if (color_mode < 0.5) {
-    float g_val = luma709(ink_rgb);
-    ink_rgb = vec3(g_val);
-  } else if (color_mode < 1.5) {
-    if (misreg > 0.001) {
-      float ms = misreg * max(1.0, dpi_k * 0.7);
-      float r_ch = sample_src(p_ink + vec2( 0.90,  0.35) * ms * texel, texel).r;
-      float g_ch = sample_src(p_ink + vec2(-0.75,  0.65) * ms * texel, texel).g;
-      float b_ch = sample_src(p_ink + vec2( 0.15, -0.95) * ms * texel, texel).b;
-      ink_rgb = mix(ink_rgb, vec3(r_ch, g_ch, b_ch), 0.78);
-    }
+  /* Плавный сдвиг цветных форм (plateMisreg) как разностная дельта поверх обработанного ink_rgb */
+  vec3 col_rgb = ink_rgb;
+  if (misreg > 0.001 && color_mode > 0.001) {
+    float ms = misreg * max(0.85, dpi_k * 0.7);
+    float r_sh = sample_src(p_ink + vec2( 0.90,  0.35) * ms * texel, texel).r - c0.r;
+    float g_sh = sample_src(p_ink + vec2(-0.75,  0.65) * ms * texel, texel).g - c0.g;
+    float b_sh = sample_src(p_ink + vec2( 0.15, -0.95) * ms * texel, texel).b - c0.b;
+    float mw = smoothstep(0.0, 0.5, misreg) * min(color_mode, 1.0) * 0.85;
+    col_rgb = clamp(col_rgb + vec3(r_sh, g_sh, b_sh) * mw, 0.0, 1.0);
+  }
+
+  /* Плавный режим цветности (0.0..2.0): ч/б <-> цвет <-> дуотон (ч/б + красный) */
+  if (color_mode <= 1.0) {
+    float g_val = luma709(col_rgb);
+    ink_rgb = mix(vec3(g_val), col_rgb, clamp(color_mode, 0.0, 1.0));
   } else {
-    /* Дуотон: чёрная пластина + смещённая красная/вермильоновая пластина */
-    float ms = max(misreg, 0.5) * max(1.0, dpi_k * 0.7);
-    vec3 c_spot = sample_src(p_ink + vec2(1.0, 0.55) * ms * texel, texel);
-    float k_base = 1.0 - luma709(ink_rgb);
+    float ms_spot = max(misreg, 0.5) * max(0.85, dpi_k * 0.7);
+    vec3 c_spot = sample_src(p_ink + vec2(1.0, 0.55) * ms_spot * texel, texel);
+    float k_base = 1.0 - luma709(col_rgb);
     float red_sig = clamp((c_spot.r - 0.5 * (c_spot.g + c_spot.b)) * 1.8 + smoothstep(0.18, 0.65, 1.0 - luma709(c_spot)) * 0.45, 0.0, 1.0);
     float k_black = smoothstep(0.45, 0.92, k_base) * k_base;
     vec3 spot_col = mix(vec3(1.0), vec3(0.84, 0.22, 0.14), red_sig * 0.85);
-    ink_rgb = spot_col * (1.0 - k_black * 0.94);
+    vec3 duo_rgb = spot_col * (1.0 - k_black * 0.94);
+    ink_rgb = mix(col_rgb, duo_rgb, clamp(color_mode - 1.0, 0.0, 1.0));
   }
 
   /* Насыщенность / плотность туши */
@@ -1601,7 +1618,6 @@ void main() {
 
   /* Просвет обратной стороны листа (show-through) в глобальных UV всего листа */
   if (show_thr > 0.001) {
-    vec2 full_res = max(p_tile.zw, res);
     vec2 guv = (p_tile.xy + uv * res) / full_res;
     float bsc = max(plate_a.w, 0.5);
     vec2 buv = vec2(1.0 - guv.x + plate_a.z, (guv.y - 0.5) / bsc + 0.5);
@@ -1780,17 +1796,19 @@ void main() {
   }
 
   uint seed = uint(max(p_time.w, 0.0)) + 1u;
-  float dpi_k = clamp(p_time.z / 600.0, 0.4, 5.0);
-  float fscale = max(0.3, paper_a.w) * dpi_k;
 
   /* Глобальные координаты листа (для бесшовного тайлового рендера 2400 DPI 10000+ px) */
   vec2 tile_off = p_tile.xy;
   vec2 full_res = max(p_tile.zw, res);
   vec2 full_texel = 1.0 / full_res;
+  float ref_k = clamp(min(full_res.x, full_res.y) / 1400.0, 0.45, 16.0);
+  float dpi_k = clamp(sqrt(max(p_time.z, 150.0) / 600.0), 0.7, 2.2);
+  float fscale = max(0.5, paper_a.w) * ref_k * dpi_k;
   vec2 gp = (tile_off + uv * res) / full_res;
 
-  /* Геометрия скана: лёгкий перекос листа (skew) и изгиб страницы у корешка переплёта */
-  float skew_deg = clamp(scan_a.z, -2.5, 2.5);
+  /* Геометрия скана: лёгкий перекос листа (skew) и изгиб страницы у корешка переплёта,
+     плавно масштабируются по mix_amt для отсутствия двоения на 0 < mix < 1 */
+  float skew_deg = clamp(scan_a.z, -2.5, 2.5) * mix_amt;
   if (abs(skew_deg) > 0.001) {
     float ang = skew_deg * 0.01745329;
     float ca = cos(ang);
@@ -1802,13 +1820,14 @@ void main() {
 
   float g_side = p_ctrl.z;
   float g_dist = (g_side > 0.2) ? (1.0 - gp.x) : ((g_side < -0.2) ? gp.x : min(gp.x, 1.0 - gp.x));
-  float g_zone = smoothstep(0.24, 0.0, g_dist);
-  float g_curl = clamp(scan_a.y, 0.0, 1.0);
+  float g_zone = 1.0 - smoothstep(0.0, 0.24, g_dist);
+  float g_curl = clamp(scan_a.y, 0.0, 1.0) * mix_amt;
   if (g_curl > 0.001) {
     float sign_x = (g_side > 0.2) ? -1.0 : ((g_side < -0.2) ? 1.0 : ((gp.x < 0.5) ? 1.0 : -1.0));
     gp.x += sign_x * g_zone * g_zone * g_curl * 0.045;
     gp.y += (gp.y - 0.5) * g_zone * g_zone * g_curl * 0.035;
   }
+  vec2 gp_geom = gp;
 
   /* Баги CIS-сканирования: горизонтальные швы сбоя шагового двигателя (сдвиг/сжатие строки + ступенька экспозиции) */
   float cis_bands = clamp(scan_c.y, 0.0, 1.0);
@@ -1905,10 +1924,10 @@ void main() {
   vec4 blr = texture(u_blur, pc_ink);
   vec3 press_rgb = press.rgb;
 
-  /* Оптическая PSF сканера поверх печати (бархатистый край без ступенек) */
-  float scan_soft = clamp(ink_a.x * 0.58 + ink_a.y * 0.65, 0.0, 0.94);
+  /* Оптическая PSF сканера поверх печати (бархатистый край без избыточного мыла) */
+  float scan_soft = clamp(ink_a.x * 0.22 + ink_a.y * 0.18, 0.0, 0.45);
   if (scan_soft > 0.001) {
-    vec2 so = vec2(max(1.0, max(min(2.6, dpi_k * 0.65), sensor_px * 0.85))) * texel;
+    vec2 so = vec2(max(1.0, min(1.6, ref_k * dpi_k * 0.6))) * texel;
     vec2 so7 = so * 0.7071;
     vec3 s_blur = (
       press_rgb * 0.24 +
@@ -1921,7 +1940,7 @@ void main() {
        texture(u_src, clamp(pc_ink + vec2( so7.x, -so7.y), texel, 1.0 - texel)).rgb +
        texture(u_src, clamp(pc_ink + vec2(-so7.x, -so7.y), texel, 1.0 - texel)).rgb) * 0.07
     );
-    press_rgb = mix(press_rgb, s_blur, scan_soft * 0.88);
+    press_rgb = mix(press_rgb, s_blur, scan_soft);
   }
 
   /* Локальное пятнистое размытие «как в движении» / потеря фокуса CIS при неплотном прижиме листа */
@@ -1992,10 +2011,10 @@ void main() {
   p_col = clamp(p_col * fib_mod, 0.0, 1.0);
 
   /* Эффект Юла–Нильсена (оптическая ловушка света в бумаге между плотными точками растра):
-     просветы между близкими чёрными точками темнеют к мягкому серому, как на реальном скане */
+     темнит только просветы бумаги между точками, не трогая сплошные заливки */
   float trap_amt = clamp(ink_a.x * 0.78 + ink_b.w * 0.55, 0.0, 1.0);
   if (trap_amt > 0.001) {
-    float local_trap = clamp(blr.a * (1.0 - press.a * 0.25), 0.0, 1.0);
+    float local_trap = clamp(blr.a * (1.0 - press.a), 0.0, 1.0);
     p_col *= (1.0 - local_trap * trap_amt * 0.38);
   }
 
@@ -2012,10 +2031,10 @@ void main() {
   vec3 ink_lifted = press_rgb * (1.0 - ilift) + ilift * vec3(1.0, 0.96, 0.91);
   vec3 lin = to_linear(p_col) * to_linear(ink_lifted);
 
-  /* Войлочная текстура волокон и 3D-тиснение, просвечивающие поверх матовой чёрной туши */
+  /* Войлочная текстура волокон и 3D-тиснение поверх туши без искусственного засвета чёрного */
   if (fstr > 0.001 || bump > 0.001 || emboss > 0.001) {
-    float ink_fib = (pmap.r - 0.44) * 0.062 * fstr + dh * 0.042 * bump + emb_lit * 0.058 * emboss;
-    lin = max(lin + vec3(1.0, 0.96, 0.92) * ink_fib * press.a, vec3(0.0));
+    float ink_fib = (pmap.r - 0.50) * 0.032 * fstr + dh * 0.028 * bump + emb_lit * 0.038 * emboss;
+    lin = max(lin * (1.0 + ink_fib * 2.0 * press.a) + vec3(1.0, 0.96, 0.92) * max(ink_fib, 0.0) * 0.30 * press.a, vec3(0.0));
   }
   /* Мелкая рыжая щепа частично заметна даже на поверхности тёмной краски (как на макро-скане) */
   if (pmap.a > 0.05 && press.a > 0.2) {
@@ -2046,7 +2065,7 @@ void main() {
 
   /* Тень корешка переплёта и неравномерность лампы планшетного сканера */
   float g_sh = clamp(scan_a.x, 0.0, 1.0);
-  if (g_sh > 0.001) {
+  if (g_sh > 0.001 && g_zone > 0.0001) {
     lin *= 1.0 - g_sh * 0.68 * pow(g_zone, 1.65);
   }
   float lvig = clamp(scan_a.w, 0.0, 1.0);
@@ -2101,7 +2120,8 @@ void main() {
   float sheet_mask = smoothstep(-0.001, 0.001, min(in_b.x, in_b.y));
   col = mix(vec3(0.14, 0.14, 0.15), col, sheet_mask);
 
-  vec3 orig = texture(u_orig, uv).rgb;
+  vec2 orig_uv = clamp((gp_geom * full_res - tile_off) / res, texel * 0.5, 1.0 - texel * 0.5);
+  vec3 orig = texture(u_orig, orig_uv).rgb;
   col = mix(orig, col, mix_amt);
   frag_color = vec4(clamp(col, 0.0, 1.0), 1.0);
 }

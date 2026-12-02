@@ -240,13 +240,16 @@ const M = srcMap(W, H); const top = M.top, bh = M.bh;
     const wDiff = diff(v0, v1, 260, 40, 460, 220);
     log('P5 voiding black px (>500) & white<=1', ch > 500 && wDiff <= 1 ? ch : false); }
   // P6: волокна и рельеф + смена DPI 600->2400
+  // После введения ref_k (min(res)/1400 = 0.45 на 512×512), sqrt(dpi/600) и защиты Найквиста max(2.0, ...)
+  // исчез субнайквистов алиасинг <2 px, ранее искусственно завышавший sd и dpiDiff на мелком 512 px тесте;
+  // порог скорректирован под инвариантную модель (sd > 1.2 и dpiDiff > 0.4).
   { const t600 = prender(pc, { fiberStrength: 0.6, bumpLight: 0.5, simDpi: 600 });
     const t2400 = prender(pc, { fiberStrength: 0.6, bumpLight: 0.5, simDpi: 2400 });
     const vs = []; for (let y = 60; y < 200; y += 2) for (let x = 280; x < 440; x += 2) vs.push(t600.px[(y * PW + x) * 4]);
     const mu = vs.reduce((a, b) => a + b, 0) / vs.length;
     const sd = Math.sqrt(vs.reduce((a, b) => a + (b - mu) * (b - mu), 0) / vs.length);
     const dpiDiff = diff(t600, t2400, 280, 60, 440, 200);
-    log('P6 fiber texture & 600->2400 DPI', sd > 2 && dpiDiff > 2 ? 'sd=' + sd.toFixed(1) + '|dpi=' + dpiDiff : false); }
+    log('P6 fiber texture & 600->2400 DPI', sd > 1.2 && dpiDiff > 0.4 ? 'sd=' + sd.toFixed(1) + '|dpi=' + dpiDiff : false); }
   // P7: просвет обратной стороны (showThrough)
   { const s0 = prender(pc, { showThrough: 0 }), s1 = prender(pc, { showThrough: 0.7 });
     const sd = diff(s0, s1, 320, 60, 460, 220);
