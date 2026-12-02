@@ -22,6 +22,12 @@ const PAPER_PARAM_LAYOUT = [
 ];
 
 const PAPER_UBO_FLOATS = PAPER_SLOT_ORDER.length * 4;
+const PAPER_SLOT_SCAN_C = PAPER_SLOT_ORDER.indexOf('scan_c') * 4;
+const PAPER_SLOT_TILE = PAPER_SLOT_ORDER.indexOf('p_tile') * 4;
+const PAPER_SLOT_RSV0 = PAPER_SLOT_ORDER.indexOf('p_rsv0') * 4;
+const PAPER_PARAM_OFFSETS = PAPER_PARAM_LAYOUT.map(
+  ([name, slot, field]) => [name, PAPER_SLOT_ORDER.indexOf(slot) * 4 + field],
+);
 
 const PAPER_DEFAULTS = {
   mix: 1, seed: 1337, simDpi: 600, oneBitMode: 1, gutterSide: -1, colorMode: 0,
@@ -188,17 +194,29 @@ class PaperPrint {
       gl.attachShader(p, vs);
       gl.attachShader(p, fs);
       gl.linkProgram(p);
-      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(label + ': ' + (gl.getProgramInfoLog(p) || ''));
+      const ok = gl.getProgramParameter(p, gl.LINK_STATUS);
+      const errLog = ok ? '' : (gl.getProgramInfoLog(p) || '');
+      gl.detachShader(p, vs);
+      gl.detachShader(p, fs);
+      gl.deleteShader(fs);
+      if (!ok) {
+        gl.deleteProgram(p);
+        throw new Error(label + ': ' + errLog);
+      }
       return p;
     };
 
     const vs = compile(gl.VERTEX_SHADER, S.vert, 'paper_vertex');
-    this.progs = {
-      field: link(vs, compile(gl.FRAGMENT_SHADER, S.paperField, 'paper_field'), 'paper_field'),
-      press: link(vs, compile(gl.FRAGMENT_SHADER, S.inkPress, 'ink_press'), 'ink_press'),
-      blur: link(vs, compile(gl.FRAGMENT_SHADER, S.scanBlur, 'scan_blur'), 'scan_blur'),
-      scan: link(vs, compile(gl.FRAGMENT_SHADER, S.paperScan, 'paper_scan'), 'paper_scan'),
-    };
+    try {
+      this.progs = {
+        field: link(vs, compile(gl.FRAGMENT_SHADER, S.paperField, 'paper_field'), 'paper_field'),
+        press: link(vs, compile(gl.FRAGMENT_SHADER, S.inkPress, 'ink_press'), 'ink_press'),
+        blur: link(vs, compile(gl.FRAGMENT_SHADER, S.scanBlur, 'scan_blur'), 'scan_blur'),
+        scan: link(vs, compile(gl.FRAGMENT_SHADER, S.paperScan, 'paper_scan'), 'paper_scan'),
+      };
+    } finally {
+      gl.deleteShader(vs);
+    }
 
     this.quadBuf = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, this.quadBuf);
@@ -240,6 +258,21 @@ class PaperPrint {
     this.pressFbo = this._fbo(this.pressTex);
     this.blurFbo = this._fbo(this.blurTex);
 
+    /* 16-битная (HALF_FLOAT) карта высот убирает 8-битные ступеньки на bumpLight и emboss */
+    const hasCbHalf = !!(gl.getExtension('EXT_color_buffer_half_float') || gl.getExtension('EXT_color_buffer_float'));
+    gl.getExtension('OES_texture_half_float_linear');
+    this.fieldHalf = false;
+    if (hasCbHalf) {
+      gl.bindTexture(gl.TEXTURE_2D, this.fieldTex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, 2, 2, 0, gl.RGBA, gl.HALF_FLOAT, null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.fieldFbo);
+      this.fieldHalf = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      if (!this.fieldHalf) {
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 2, 2, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      }
+    }
+
     this.size = { w: 2, h: 2 };
     this.half = { w: 2, h: 2 };
     this.origSize = { w: 2, h: 2 };
@@ -261,10 +294,11 @@ class PaperPrint {
     let cur = source;
     let cw = w0;
     let ch = h0;
-    /* Пошаговое уменьшение по 0.5× убирает муар на 1-bit скринтонах при превью больших 2400 DPI листов */
+    /* Пошаговое уменьшение по 0.5× (или сразу к 4096 с сохранением пропорций) убирает муар на 1-bit скринтонах */
     while (cw > tw * 2 || ch > th * 2) {
-      const nw = Math.max(tw, Math.min(4096, Math.round(cw * 0.5)));
-      const nh = Math.max(th, Math.min(4096, Math.round(ch * 0.5)));
+      const s = Math.min(0.5, 4096 / Math.max(cw, ch));
+      const nw = Math.max(tw, Math.round(cw * s));
+      const nh = Math.max(th, Math.round(ch * s));
       const tmp = document.createElement('canvas');
       tmp.width = nw;
       tmp.height = nh;
@@ -308,10 +342,14 @@ class PaperPrint {
     return f;
   }
 
-  _alloc(tex, w, h) {
+  _alloc(tex, w, h, half) {
     const gl = this.gl;
     gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    if (half) {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
+    } else {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    }
   }
 
   _resizeTargets(w, h) {
@@ -321,9 +359,9 @@ class PaperPrint {
     if (changed) {
       this.canvas.width = w;
       this.canvas.height = h;
-      this._alloc(this.fieldTex, w, h);
-      this._alloc(this.pressTex, w, h);
-      this._alloc(this.blurTex, this.half.w, this.half.h);
+      this._alloc(this.fieldTex, w, h, this.fieldHalf);
+      this._alloc(this.pressTex, w, h, false);
+      this._alloc(this.blurTex, this.half.w, this.half.h, false);
       this._fieldKey = '';
     }
   }
@@ -403,26 +441,21 @@ class PaperPrint {
   _pack(resW, resH) {
     const d = this.data;
     d.fill(0);
-    for (let i = 0; i < PAPER_PARAM_LAYOUT.length; i++) {
-      const [name, slot, field] = PAPER_PARAM_LAYOUT[i];
-      d[PAPER_SLOT_ORDER.indexOf(slot) * 4 + field] = this.params[name] ?? 0;
+    for (let i = 0; i < PAPER_PARAM_OFFSETS.length; i++) {
+      const [name, offset] = PAPER_PARAM_OFFSETS[i];
+      d[offset] = this.params[name] ?? 0;
     }
-    /* В уменьшенном превью огромного листа масштабируем эффективный DPI и шаг пикселя датчика,
-       чтобы волокна и размытие соответствовали реальному масштабу полного листа */
-    if (this.previewScale < 0.999) {
-      d[2] = Math.max(150, (this.params.simDpi || 600) * this.previewScale);
-      const sc = PAPER_SLOT_ORDER.indexOf('scan_c') * 4;
-      if (d[sc + 2] > 1) d[sc + 2] = Math.max(0, d[sc + 2] * this.previewScale);
+    /* Шаг пикселизации масштабируем под превью; физический масштаб волокон держит ref_k по p_tile.zw */
+    if (this.previewScale < 0.999 && d[PAPER_SLOT_SCAN_C + 2] > 1) {
+      d[PAPER_SLOT_SCAN_C + 2] = Math.max(0, d[PAPER_SLOT_SCAN_C + 2] * this.previewScale);
     }
     d[0] = resW;
     d[1] = resH;
-    const T = PAPER_SLOT_ORDER.indexOf('p_tile') * 4;
-    d[T] = this.tile.ox;
-    d[T + 1] = this.tile.oy;
-    d[T + 2] = this.tile.fw;
-    d[T + 3] = this.tile.fh;
-    const R = PAPER_SLOT_ORDER.indexOf('p_rsv0') * 4;
-    d[R + 2] = this.hasBack ? 1 : 0;
+    d[PAPER_SLOT_TILE] = this.tile.ox;
+    d[PAPER_SLOT_TILE + 1] = this.tile.oy;
+    d[PAPER_SLOT_TILE + 2] = this.tile.fw;
+    d[PAPER_SLOT_TILE + 3] = this.tile.fh;
+    d[PAPER_SLOT_RSV0 + 2] = this.hasBack ? 1 : 0;
     return d;
   }
 
@@ -435,22 +468,22 @@ class PaperPrint {
   render() {
     if (!this.loaded) return;
     const gl = this.gl;
-    const R = PAPER_SLOT_ORDER.indexOf('p_rsv0') * 4;
+    const R = PAPER_SLOT_RSV0;
 
     gl.disable(gl.DEPTH_TEST);
     gl.disable(gl.BLEND);
     gl.bindVertexArray(this.vao);
 
-    /* Режим 1-bit входа: NEAREST на 1:1 (фрагмент/экспорт), LINEAR на уменьшенном превью */
-    const filt = (this.params.oneBitMode >= 0.5 && this.previewScale >= 0.999) ? gl.NEAREST : gl.LINEAR;
+    /* Внутри многовыборочного GPU-пайплайна держим gl.LINEAR; логика 1-bit задаётся через p_ctrl.y */
     gl.bindTexture(gl.TEXTURE_2D, this.srcTex);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filt);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filt);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
 
     /* 1. Карта бумаги (кэшируется, перерисовывается только при смене параметров поля или тайла) */
     const fk = [
-      this.size.w, this.size.h, this.tile.ox, this.tile.oy,
+      this.size.w, this.size.h, this.tile.ox, this.tile.oy, this.tile.fw, this.tile.fh,
       this.previewScale.toFixed(4), this.params.seed, this.params.simDpi,
+      this.params.paperTone, this.params.emboss,
       this.params.fiberScale, this.params.grainAniso, this.params.pulpFlecks,
       this.params.woodSplinters, this.params.pinholes, this.params.rollerSkips,
     ].join('|');
@@ -483,7 +516,9 @@ class PaperPrint {
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
     /* 3. 2D-рассеяние в бумаге / ореол связующего (полуразрешение) */
-    const haloRad = Math.max(0.8, 1.5 * Math.min(4, Math.max(0.5, this.params.simDpi / 600)));
+    const refK = Math.max(0.45, Math.min(16, Math.min(this.tile.fw, this.tile.fh) / 1400));
+    const dpiK = Math.max(0.7, Math.min(2.2, Math.sqrt((this.params.simDpi || 600) / 600)));
+    const haloRad = Math.max(0.8, Math.min(3.2, 0.7 * refK * dpiK));
     this._pack(this.half.w, this.half.h);
     this.data[R] = haloRad / this.half.w;
     this.data[R + 1] = haloRad / this.half.h;
@@ -540,12 +575,17 @@ class PaperPrint {
     }
 
     const gl = this.gl;
+    const maxDim = Math.max(w0, h0);
     const skewPad = Math.abs(this.params.skew || 0) > 0.001
-      ? Math.min(512, Math.ceil(Math.abs(this.params.skew) * 0.0175 * Math.max(w0, h0) * 0.55))
+      ? Math.min(512, Math.ceil(Math.abs(this.params.skew) * 0.0175 * maxDim * 0.55))
       : 0;
-    const pad = 96 + skewPad;
-    const tileX = Math.min(2048, Math.max(512, this.gpuMax - pad * 2 - 64));
-    const tileY = Math.min(tileX, Math.max(512, Math.floor(20000000 / Math.max(1, w0))));
+    const curlPad = (this.params.gutterCurl || 0) > 0.001
+      ? Math.ceil(this.params.gutterCurl * 0.048 * maxDim)
+      : 0;
+    const padMax = Math.max(96, Math.floor((this.gpuMax - 512) / 2));
+    const pad = Math.min(padMax, 96 + skewPad + curlPad);
+    const tileX = Math.min(2048, Math.max(256, this.gpuMax - pad * 2));
+    const tileY = Math.min(tileX, Math.max(256, Math.floor(20000000 / Math.max(1, w0))));
 
     /* Для просвета оборота (showThrough) кладём уменьшенную копию оборота (или самого листа) в backTex */
     if (backSource) {
@@ -590,66 +630,73 @@ class PaperPrint {
     const writer = cs.writable.getWriter();
     const reader = cs.readable.getReader();
     const zchunks = [];
-    let zlen = 0;
     const drain = (async () => {
       for (;;) {
         const res = await reader.read();
         if (res.done) break;
-        zchunks.push(res.value);
-        zlen += res.value.length;
+        if (res.value && res.value.length) zchunks.push(res.value);
       }
     })();
     const rowStride = 1 + w0 * 3;
+    const rowBytes = w0 * 3;
     let rgbaBuf = new Uint8Array(0);
 
-    for (let ty = 0; ty < h0; ty += tileY) {
-      const ch = Math.min(tileY, h0 - ty);
-      const strip = new Uint8Array(ch * rowStride);
-      for (let tx = 0; tx < w0; tx += tileX) {
-        const cw = Math.min(tileX, w0 - tx);
-        const sx0 = Math.max(0, tx - pad);
-        const sy0 = Math.max(0, ty - pad);
-        const sx1 = Math.min(w0, tx + cw + pad);
-        const sy1 = Math.min(h0, ty + ch + pad);
-        this.setCrop(source, sx0, sy0, sx1 - sx0, sy1 - sy0, tileCv);
-        this.render();
+    try {
+      for (let ty = 0; ty < h0; ty += tileY) {
+        const ch = Math.min(tileY, h0 - ty);
+        const strip = new Uint8Array(ch * rowStride);
+        for (let tx = 0; tx < w0; tx += tileX) {
+          const cw = Math.min(tileX, w0 - tx);
+          const sx0 = Math.max(0, tx - pad);
+          const sy0 = Math.max(0, ty - pad);
+          const sx1 = Math.min(w0, tx + cw + pad);
+          const sy1 = Math.min(h0, ty + ch + pad);
+          this.setCrop(source, sx0, sy0, sx1 - sx0, sy1 - sy0, tileCv);
+          this.render();
 
-        const need = cw * ch * 4;
-        if (rgbaBuf.length < need) rgbaBuf = new Uint8Array(need);
-        const view = rgbaBuf.subarray(0, need);
-        const cropLeft = tx - sx0;
-        const cropBottom = sy1 - (ty + ch);
-        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-        gl.readPixels(cropLeft, cropBottom, cw, ch, gl.RGBA, gl.UNSIGNED_BYTE, view);
+          const need = cw * ch * 4;
+          if (rgbaBuf.length < need) rgbaBuf = new Uint8Array(need);
+          const view = rgbaBuf.subarray(0, need);
+          const cropLeft = tx - sx0;
+          const cropBottom = sy1 - (ty + ch);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+          gl.readPixels(cropLeft, cropBottom, cw, ch, gl.RGBA, gl.UNSIGNED_BYTE, view);
 
-        /* Переворачиваем строки из WebGL (снизу вверх) в PNG (сверху вниз) и пишем RGB */
+          /* Переворачиваем строки из WebGL (снизу вверх) в PNG (сверху вниз) и пишем RGB */
+          for (let r = 0; r < ch; r++) {
+            let srcOff = (ch - 1 - r) * cw * 4;
+            let dstOff = r * rowStride + 1 + tx * 3;
+            for (let c = 0; c < cw; c++) {
+              strip[dstOff] = view[srcOff];
+              strip[dstOff + 1] = view[srcOff + 1];
+              strip[dstOff + 2] = view[srcOff + 2];
+              srcOff += 4;
+              dstOff += 3;
+            }
+          }
+          done++;
+          if (onProgress) onProgress(done, total);
+          await new Promise((r) => setTimeout(r, 0));
+        }
+        /* In-place PNG Sub-фильтр (тип 1) заметно сжимает сканы и выполняется справа налево */
         for (let r = 0; r < ch; r++) {
-          let srcOff = (ch - 1 - r) * cw * 4;
-          let dstOff = r * rowStride + 1 + tx * 3;
-          for (let c = 0; c < cw; c++) {
-            strip[dstOff] = view[srcOff];
-            strip[dstOff + 1] = view[srcOff + 1];
-            strip[dstOff + 2] = view[srcOff + 2];
-            srcOff += 4;
-            dstOff += 3;
+          const base = r * rowStride;
+          strip[base] = 1;
+          const rowStart = base + 1;
+          for (let i = rowBytes - 1; i >= 3; i--) {
+            strip[rowStart + i] -= strip[rowStart + i - 3];
           }
         }
-        done++;
-        if (onProgress) onProgress(done, total);
-        await new Promise((r) => setTimeout(r, 0));
+        await writer.write(strip);
       }
-      await writer.write(strip);
-    }
-    await writer.close();
-    await drain;
-    const zbytes = new Uint8Array(zlen);
-    let zpos = 0;
-    for (let i = 0; i < zchunks.length; i++) {
-      zbytes.set(zchunks[i], zpos);
-      zpos += zchunks[i].length;
+      await writer.close();
+      await drain;
+    } catch (ex) {
+      try { await writer.abort(ex); } catch { /* ignore */ }
+      throw ex;
     }
 
-    /* Сборка стандартного PNG (IHDR + IDAT + IEND) с CRC32 */
+    /* Сборка стандартного PNG (IHDR + pHYs + IDAT + IEND) с CRC32 без промежуточной копии zbytes */
     const crcTab = new Uint32Array(256);
     for (let i = 0; i < 256; i++) {
       let c = i;
@@ -676,10 +723,23 @@ class PaperPrint {
     iv.setUint32(4, h0, false);
     ihdr[8] = 8; // 8 бит на канал
     ihdr[9] = 2; // RGB
-    const parts = [sig, pngChunk('IHDR', ihdr)];
+    const phys = new Uint8Array(9);
+    const pv = new DataView(phys.buffer);
+    const ppm = Math.round((this.params.simDpi || 600) / 0.0254);
+    pv.setUint32(0, ppm, false);
+    pv.setUint32(4, ppm, false);
+    phys[8] = 1; // единица: метр
+    const parts = [sig, pngChunk('IHDR', ihdr), pngChunk('pHYs', phys)];
     const chunkMax = 4 * 1024 * 1024;
-    for (let off = 0; off < zbytes.length; off += chunkMax) {
-      parts.push(pngChunk('IDAT', zbytes.subarray(off, Math.min(zbytes.length, off + chunkMax))));
+    for (let i = 0; i < zchunks.length; i++) {
+      const c = zchunks[i];
+      if (c.length <= chunkMax) {
+        parts.push(pngChunk('IDAT', c));
+      } else {
+        for (let off = 0; off < c.length; off += chunkMax) {
+          parts.push(pngChunk('IDAT', c.subarray(off, Math.min(c.length, off + chunkMax))));
+        }
+      }
     }
     parts.push(pngChunk('IEND', new Uint8Array(0)));
     return new Blob(parts, { type: 'image/png' });
