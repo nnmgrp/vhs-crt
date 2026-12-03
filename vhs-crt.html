@@ -90,7 +90,10 @@
   canvas {
     display: block;
     max-width: 100%;
-    max-height: calc(100vh - 136px);
+    /* Высота холста в режиме «вписать» задаётся из реальной высоты .stage (--fit-h),
+       а не формулой 100vh - константа: тулбар на 1280px переносится на две строки,
+       а портретная страница манги не вписывалась в сцену по вертикали. */
+    max-height: var(--fit-h, none);
     background: #000;
     box-shadow: 0 0 0 1px #000, 0 18px 60px rgba(0,0,0,.7), 0 0 80px rgba(255,138,61,.06);
   }
@@ -163,7 +166,7 @@
   .seed-row > button { flex: 0 0 auto; font-size: 11.5px; padding: 5px 8px; white-space: nowrap; }
   .slider .lbl {
     display: flex; justify-content: space-between; align-items: baseline; gap: 8px;
-    font-size: 12px; margin-bottom: 2px; cursor: ns-resize; user-select: none;
+    font-size: 12px; margin-bottom: 2px; cursor: pointer; user-select: none;
   }
   .slider .lbl:hover span:first-child { color: var(--accent); }
   .slider .lbl span:last-child { color: var(--accent-2); font-family: var(--mono); font-size: 11.5px; white-space: nowrap; }
@@ -210,14 +213,15 @@
     .panel-switch { display: inline-flex; }
   }
   @media (max-width: 820px) {
-    main { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+    /* Первая строка — холст: она должна быть определённой высоты, иначе .stage
+       растёт под содержимое и измерять доступную высоту холста нечем. */
+    main { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) auto; }
     .workspace { grid-column: 1; grid-row: 1; }
     .sidebar-left, .sidebar-right {
       grid-column: 1; grid-row: 2;
       border-right: none; border-left: none; border-top: 1px solid var(--line);
       max-height: 40vh;
     }
-    canvas { max-height: calc(100vh - 190px); }
   }
 </style>
 </head>
@@ -318,9 +322,6 @@
     <div class="panel-head"><h2>Настройки</h2></div>
 
     <div class="seed-block">
-      <div class="lbl" style="display:flex;justify-content:space-between;font-size:11px;color:var(--muted);margin-bottom:4px">
-        <span>Зонд (Seed)</span><span>0…99999</span>
-      </div>
       <div class="seed-row">
         <div class="only-vhs" id="vhs-seed"></div>
         <div class="only-paper" id="p-seed"></div>
@@ -4136,7 +4137,9 @@ if (typeof window !== 'undefined') {
     if (seg) {
       let active = null;
       seg.querySelectorAll('button').forEach((b) => {
-        const on = Number(b.dataset.v) === Number(val);
+        /* Сравнение с округлением: в пресет мог прийти дробный maskType/gutterSide,
+           и без округления не подсвечивалась ни одна кнопка сегмента. */
+        const on = Number(b.dataset.v) === Math.round(Number(val));
         b.classList.toggle('active', on);
         if (on) active = b;
       });
@@ -4209,6 +4212,7 @@ if (typeof window !== 'undefined') {
       inp.min = min; inp.max = max; inp.step = 1;
       inp.value = Math.round(paramsObj[name]);
       inp.setAttribute('aria-label', label);
+      inp.title = 'Диапазон ' + min + '…' + max;
       const apply = (normalize) => {
         let n = Math.round(parseFloat(inp.value));
         if (!isFinite(n)) n = Math.round(paramsObj[name]);
@@ -4533,6 +4537,7 @@ if (typeof window !== 'undefined') {
     }
     stage.style.setProperty('--cw', eng.size.w + 'px');
     stage.style.setProperty('--ch', eng.size.h + 'px');
+    fitStageHeight();
     drawOrigView();
     if (pending) { cancelAnimationFrame(pending); pending = 0; }
     eng.render();
@@ -4632,12 +4637,26 @@ if (typeof window !== 'undefined') {
   panelPresetsBtn?.addEventListener('click', () => setPanel('presets'));
   panelSettingsBtn?.addEventListener('click', () => setPanel('settings'));
 
+  /* Доступная высота холста в режиме «вписать» = реальная высота .stage за вычетом
+     внутренних отступов и горизонтального скроллбара. Раньше стояла жёсткая формула
+     100vh - 136px: при переносе тулбара на две строки (1280px) и на портретных
+     страницах манги холст вылезал за пределы сцены и появлялся вертикальный скролл. */
+  function fitStageHeight() {
+    if (!stage) return;
+    const cs = getComputedStyle(stage);
+    const padY = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+    const hBar = Math.max(0, stage.offsetHeight - stage.clientHeight);
+    const avail = Math.max(80, Math.floor(stage.clientHeight - padY - hBar));
+    stage.style.setProperty('--fit-h', avail + 'px');
+  }
+
   /* Холст пересчитывает размеры при смене раскладки, панелей и вкладок */
   function updateStageFit() {
     if (!stage || !cwrap) return;
     const eng = activeEngine();
     stage.style.setProperty('--cw', eng.size.w + 'px');
     stage.style.setProperty('--ch', eng.size.h + 'px');
+    fitStageHeight();
     drawOrigView();
   }
   let stageFitRaf = 0;
@@ -4725,7 +4744,8 @@ if (typeof window !== 'undefined') {
     splitBtn.addEventListener('click', () => {
       const on = cwrap.classList.toggle('split-on');
       splitBtn.classList.toggle('active', on);
-      if (on) drawOrigView();
+      /* updateStageFit() сам перерисовывает 2D-шторку — отдельный drawOrigView()
+         давал двойную перерисовку тяжёлого холста (на 2400×2400 это заметно). */
       updateStageFit();
     });
     cwrap.addEventListener('pointerdown', (e) => {
@@ -4775,6 +4795,15 @@ if (typeof window !== 'undefined') {
     const b = bounds[k];
     return b ? Math.max(b[0], Math.min(b[1], val)) : val;
   };
+  /* Дискретные параметры (тип маски, сторона корешка) приводятся к ближайшему сегменту:
+     в пресете мог прийти дробный maskType = 1.4 — и шейдер получил бы несуществующий режим. */
+  const snapSegment = (name, val) => {
+    const opts = SEGMENTS[name];
+    if (!opts) return val;
+    let best = opts[0][0], bd = Infinity;
+    for (const [v] of opts) { const d = Math.abs(v - val); if (d < bd) { bd = d; best = v; } }
+    return best;
+  };
   function importPresetJson(raw, tab) {
     const obj = JSON.parse(raw);
     if (!obj || typeof obj !== 'object') throw new Error('Ожидался JSON-объект');
@@ -4782,12 +4811,12 @@ if (typeof window !== 'undefined') {
     const t = tab || (obj.mode === 'paper' ? 'paper' : activeTab);
     if (t === 'paper') {
       for (const k of Object.keys(PAPER_DEFAULTS)) {
-        if (typeof obj[k] === 'number' && Number.isFinite(obj[k])) PP[k] = clampBound(PAPER_BOUNDS, k, obj[k]);
+        if (typeof obj[k] === 'number' && Number.isFinite(obj[k])) PP[k] = snapSegment(k, clampBound(PAPER_BOUNDS, k, obj[k]));
       }
       paperPresetBox.querySelectorAll('button').forEach((x) => x.classList.remove('active'));
     } else {
       for (const k of Object.keys(DEFAULTS)) {
-        if (k !== 'time' && typeof obj[k] === 'number' && Number.isFinite(obj[k])) P[k] = clampBound(VHS_BOUNDS, k, obj[k]);
+        if (k !== 'time' && typeof obj[k] === 'number' && Number.isFinite(obj[k])) P[k] = snapSegment(k, clampBound(VHS_BOUNDS, k, obj[k]));
       }
       if (obj.std === 'PAL' || obj.std === 'NTSC') { std = obj.std; syncStd(); }
       presetBox.querySelectorAll('button').forEach((x) => x.classList.remove('active'));

@@ -164,7 +164,9 @@
     if (seg) {
       let active = null;
       seg.querySelectorAll('button').forEach((b) => {
-        const on = Number(b.dataset.v) === Number(val);
+        /* Сравнение с округлением: в пресет мог прийти дробный maskType/gutterSide,
+           и без округления не подсвечивалась ни одна кнопка сегмента. */
+        const on = Number(b.dataset.v) === Math.round(Number(val));
         b.classList.toggle('active', on);
         if (on) active = b;
       });
@@ -237,6 +239,7 @@
       inp.min = min; inp.max = max; inp.step = 1;
       inp.value = Math.round(paramsObj[name]);
       inp.setAttribute('aria-label', label);
+      inp.title = 'Диапазон ' + min + '…' + max;
       const apply = (normalize) => {
         let n = Math.round(parseFloat(inp.value));
         if (!isFinite(n)) n = Math.round(paramsObj[name]);
@@ -561,6 +564,7 @@
     }
     stage.style.setProperty('--cw', eng.size.w + 'px');
     stage.style.setProperty('--ch', eng.size.h + 'px');
+    fitStageHeight();
     drawOrigView();
     if (pending) { cancelAnimationFrame(pending); pending = 0; }
     eng.render();
@@ -660,12 +664,26 @@
   panelPresetsBtn?.addEventListener('click', () => setPanel('presets'));
   panelSettingsBtn?.addEventListener('click', () => setPanel('settings'));
 
+  /* Доступная высота холста в режиме «вписать» = реальная высота .stage за вычетом
+     внутренних отступов и горизонтального скроллбара. Раньше стояла жёсткая формула
+     100vh - 136px: при переносе тулбара на две строки (1280px) и на портретных
+     страницах манги холст вылезал за пределы сцены и появлялся вертикальный скролл. */
+  function fitStageHeight() {
+    if (!stage) return;
+    const cs = getComputedStyle(stage);
+    const padY = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+    const hBar = Math.max(0, stage.offsetHeight - stage.clientHeight);
+    const avail = Math.max(80, Math.floor(stage.clientHeight - padY - hBar));
+    stage.style.setProperty('--fit-h', avail + 'px');
+  }
+
   /* Холст пересчитывает размеры при смене раскладки, панелей и вкладок */
   function updateStageFit() {
     if (!stage || !cwrap) return;
     const eng = activeEngine();
     stage.style.setProperty('--cw', eng.size.w + 'px');
     stage.style.setProperty('--ch', eng.size.h + 'px');
+    fitStageHeight();
     drawOrigView();
   }
   let stageFitRaf = 0;
@@ -753,7 +771,8 @@
     splitBtn.addEventListener('click', () => {
       const on = cwrap.classList.toggle('split-on');
       splitBtn.classList.toggle('active', on);
-      if (on) drawOrigView();
+      /* updateStageFit() сам перерисовывает 2D-шторку — отдельный drawOrigView()
+         давал двойную перерисовку тяжёлого холста (на 2400×2400 это заметно). */
       updateStageFit();
     });
     cwrap.addEventListener('pointerdown', (e) => {
@@ -803,6 +822,15 @@
     const b = bounds[k];
     return b ? Math.max(b[0], Math.min(b[1], val)) : val;
   };
+  /* Дискретные параметры (тип маски, сторона корешка) приводятся к ближайшему сегменту:
+     в пресете мог прийти дробный maskType = 1.4 — и шейдер получил бы несуществующий режим. */
+  const snapSegment = (name, val) => {
+    const opts = SEGMENTS[name];
+    if (!opts) return val;
+    let best = opts[0][0], bd = Infinity;
+    for (const [v] of opts) { const d = Math.abs(v - val); if (d < bd) { bd = d; best = v; } }
+    return best;
+  };
   function importPresetJson(raw, tab) {
     const obj = JSON.parse(raw);
     if (!obj || typeof obj !== 'object') throw new Error('Ожидался JSON-объект');
@@ -810,12 +838,12 @@
     const t = tab || (obj.mode === 'paper' ? 'paper' : activeTab);
     if (t === 'paper') {
       for (const k of Object.keys(PAPER_DEFAULTS)) {
-        if (typeof obj[k] === 'number' && Number.isFinite(obj[k])) PP[k] = clampBound(PAPER_BOUNDS, k, obj[k]);
+        if (typeof obj[k] === 'number' && Number.isFinite(obj[k])) PP[k] = snapSegment(k, clampBound(PAPER_BOUNDS, k, obj[k]));
       }
       paperPresetBox.querySelectorAll('button').forEach((x) => x.classList.remove('active'));
     } else {
       for (const k of Object.keys(DEFAULTS)) {
-        if (k !== 'time' && typeof obj[k] === 'number' && Number.isFinite(obj[k])) P[k] = clampBound(VHS_BOUNDS, k, obj[k]);
+        if (k !== 'time' && typeof obj[k] === 'number' && Number.isFinite(obj[k])) P[k] = snapSegment(k, clampBound(VHS_BOUNDS, k, obj[k]));
       }
       if (obj.std === 'PAL' || obj.std === 'NTSC') { std = obj.std; syncStd(); }
       presetBox.querySelectorAll('button').forEach((x) => x.classList.remove('active'));

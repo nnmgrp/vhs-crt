@@ -125,6 +125,10 @@ const uiChecks = [
   ['S3 зонд — числовое поле', (v) => v['S3 seed is number input'] === true],
   ['S3 числовое поле зонда меняет параметр', (v) => v['S3 seed input updates param'] === 4242],
   ['S4 читаемый бейдж тона бумаги', (v) => typeof v['S4 paperTone readable label'] === 'string'],
+  ['S5 дробный сегмент: подсвечен ближайший', (v) => typeof v['S5 fractional segment picks nearest'] === 'string'],
+  ['S5 импорт округляет дискретный параметр', (v) => v['S5 imported maskType snapped to segment'] === 1],
+  ['S6 нет дублирующего заголовка «Зонд (Seed)»', (v) => v['S6 no duplicate seed header'] === true],
+  ['S6 подсказка диапазона зонда сохранена', (v) => typeof v['S6 seed range hint in title'] === 'string'],
   ['L1 три колонки: пресеты + холст + настройки видны (1280×800)', (v) => v['@1280 L1 left presets visible'] === true && v['@1280 L1 stage visible'] === true && v['@1280 L1 right mix slider visible'] === true],
   ['L1 колонки стоят рядом и не перекрываются (1280×800)', (v) => v['@1280 L1 three columns side by side'] === true],
   ['L1 три колонки: пресеты + холст + настройки видны (1440×900)', (v) => v['@1440 L1 left presets visible'] === true && v['@1440 L1 stage visible'] === true && v['@1440 L1 right mix slider visible'] === true],
@@ -135,6 +139,10 @@ const uiChecks = [
   ['L2 слайдер mix виден без прокрутки (1440×900)', (v) => v['@1440 L2 mix slider in view'] === true],
   ['L2 холст шире, чем при сайдбаре 340px + правой панели 310px', (v) => v['@1440 L2 stage wider than 340+310 sidebar'] === true],
   ['L3 12 пресетов бумаги помещаются в левой колонке', (v) => v['@1440 L3 paper presets visible'] === true && v['@1440 L3 paper presets fit'] === true],
+  ['L4 портретный лист вписан в сцену (1280×800)', (v) => v['@1280 L4 portrait canvas fits stage'] === true],
+  ['L4 портретный лист вписан в сцену (1440×900)', (v) => v['@1440 L4 portrait canvas fits stage'] === true],
+  ['L4 портретный лист вписан в сцену (800×700)', (v) => v['@800 L4 portrait canvas fits stage'] === true],
+  ['L5 курсор подписи параметра не ns-resize', (v) => v['@1280 L5 label cursor is not ns-resize'] === true],
 ];
 
 let failed = 0;
@@ -143,11 +151,13 @@ try {
   const a = run('harness.html', 'out');
   for (const [n, f] of checks) { let ok = false; try { ok = !!f(a); } catch (e) { ok = false; } report(n, ok); }
   const b = run('ui.html', 'uiout');
-  /* Раскладка проверяется на двух десктопных размерах окна */
+  /* Раскладка проверяется на двух десктопных размерах окна и на узком (одна колонка) */
   const l1280 = run('layout.html', 'layoutout', 1280, 800);
   const l1440 = run('layout.html', 'layoutout', 1440, 900);
+  const l800 = run('layout.html', 'layoutout', 800, 700);
   for (const [k, v] of Object.entries(l1280)) b['@1280 ' + k] = v;
   for (const [k, v] of Object.entries(l1440)) b['@1440 ' + k] = v;
+  for (const [k, v] of Object.entries(l800)) b['@800 ' + k] = v;
   for (const [n, f] of uiChecks) { let ok = false; try { ok = !!f(b); } catch (e) { ok = false; } report(n, ok); }
   fs.writeFileSync(path.join(__dirname, 'last-measure.json'), JSON.stringify({ shader: a, ui: b }, null, 2));
 } catch (e) {

@@ -570,6 +570,22 @@ const ui = `<pre id="uiout">PENDING</pre><script>
   document.getElementById('tab-paper').click();
   const toneLbl = document.querySelector('.slider[data-param="paperTone"] .lbl span:last-child');
   R['S4 paperTone readable label'] = toneLbl && toneLbl.textContent.indexOf('·') > 0 ? toneLbl.textContent : false;
+  // S5: дробное значение дискретного параметра — подсвечивается ближайший сегмент, а не «пусто»
+  document.getElementById('tab-vhs').click();
+  window.__vhsTools.importPresetJson(JSON.stringify({ mode: 'vhs', maskType: 1.4 }));
+  const mtSeg = document.querySelector('.slider[data-param="maskType"] .seg');
+  const mtAct = mtSeg ? mtSeg.querySelector('button.active') : null;
+  const mtVal = document.querySelector('.slider[data-param="maskType"] .lbl span:last-child');
+  R['S5 fractional segment picks nearest'] = mtAct && mtAct.dataset.v === '1' && mtVal && mtVal.textContent.trim() !== ''
+    ? mtAct.textContent + '|' + mtVal.textContent : false;
+  R['S5 imported maskType snapped to segment'] = window.__app.params.maskType === 1 ? window.__app.params.maskType : false;
+  // S6: дублирующий заголовок «Зонд (Seed)» удалён, подсказка диапазона осталась в поле
+  /* Проверяем именно панель: document.body.textContent включает исходник <script>,
+     где эта строка осталась в комментарии. */
+  const rpanel = document.querySelector('.sidebar-right');
+  R['S6 no duplicate seed header'] = !!rpanel && rpanel.textContent.indexOf('Зонд (Seed)') === -1;
+  const seedInput2 = document.querySelector('.slider[data-param="seed"][data-tab="paper"] input');
+  R['S6 seed range hint in title'] = seedInput2 && /99999/.test(seedInput2.title) ? seedInput2.title : false;
   document.getElementById('tab-vhs').click();
   document.getElementById('panel-presets').click();
 } catch (e) { R.ERR = String(e.stack || e); }
@@ -611,6 +627,23 @@ const layout = `<pre id="layoutout">PENDING</pre><script>
   R['L3 paper presets visible'] = shown(ppre);
   R['L3 paper presets fit'] = (ppre.scrollHeight <= rect(ppre.parentElement).height + 2) ? true : false;
   document.getElementById('tab-vhs').click();
+  /* L4: портретный лист манги должен вписываться в сцену без вертикального скролла */
+  const pcan = document.createElement('canvas'); pcan.width = 1000; pcan.height = 1600;
+  const pgc = pcan.getContext('2d');
+  pgc.fillStyle = '#fff'; pgc.fillRect(0, 0, 1000, 1600);
+  pgc.fillStyle = '#111'; pgc.fillRect(120, 120, 760, 1360);
+  const pblob = await new Promise((r) => pcan.toBlob(r, 'image/png'));
+  const pfile = new File([pblob], 'portrait.png', { type: 'image/png' });
+  const finp = q('#file');
+  const dt = new DataTransfer(); dt.items.add(pfile);
+  finp.files = dt.files; finp.dispatchEvent(new Event('change'));
+  await new Promise((r) => setTimeout(r, 800));
+  const st = q('#stage');
+  R['L4 portrait canvas css height'] = Math.round(rect(q('#view')).height);
+  R['L4 stage scrollHeight/clientHeight'] = st.scrollHeight + '/' + st.clientHeight;
+  R['L4 portrait canvas fits stage'] = st.scrollHeight <= st.clientHeight + 1 ? true : false;
+  /* L5: курсор подписи параметра — обычный указатель, а не ns-resize */
+  R['L5 label cursor is not ns-resize'] = getComputedStyle(q('.slider .lbl')).cursor !== 'ns-resize';
 } catch (e) { R.ERR = String(e.stack || e); }
 document.getElementById('layoutout').textContent = JSON.stringify(R, null, 1); })();
 </script>`;
