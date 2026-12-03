@@ -130,17 +130,25 @@ void main() {
   /* Геометрический edgeChew: локальный высокочастотный + среднечастотный сдвиг границы,
      повёрнутый от seed и сгруппированный макро-кластером chew_cluster — часть контура
      остаётся ровной, а соседние участки рвутся и выгрызаются неравномерно.
-     Меняет ФОРМУ края, а не только контраст статичного трафарета. */
+     Меняет ФОРМУ края, а не только контраст статичного трафарета.
+     Смещение 2D: два независимых шума вдоль cc_dir и вдоль перпендикуляра. Один вектор
+     давал паразит — штрихи, параллельные направлению смещения, не грызлись вовсе. */
   float chew_cluster = 0.5;
   if (edge_chew > 0.001) {
     float cc_ang = rnd(seed, 211u) * 6.2831853;
     vec2 cc_dir = vec2(cos(cc_ang), sin(cc_ang));
+    vec2 cc_perp = vec2(-cc_dir.y, cc_dir.x);
     chew_cluster = fbm_rot2(frag / max(2.0, 48.0 * max(0.5, fscale)), seed ^ 0x27d4eb2du, 221u);
     float chew_mix = mix(0.25, 1.35, smoothstep(0.25, 0.80, chew_cluster));
-    float hf = vnoise(rot2(frag, cc_dir.x, cc_dir.y) / max(1.5, 2.6 * fscale), seed ^ 0x165667b1u, 223u) - 0.5;
-    float mf = vnoise(rot2(frag, cc_dir.y, -cc_dir.x) / max(2.0, 11.0 * fscale), seed ^ 0x2545f491u, 227u) - 0.5;
-    float chew_px = (hf * 1.35 + mf * 2.10) * edge_chew * chew_mix * min(1.85, max(0.85, fscale));
-    p_ink = clamp(p_ink + cc_dir * chew_px * texel, texel * 0.5, 1.0 - texel * 0.5);
+    /* ВЧ-шум вдоль направления смещения и ВЧ-шум поперёк — независимые соли */
+    float hf_a = vnoise(rot2(frag, cc_dir.x, cc_dir.y) / max(1.5, 2.6 * fscale), seed ^ 0x165667b1u, 223u) - 0.5;
+    float hf_b = vnoise(rot2(frag, cc_perp.x, cc_perp.y) / max(1.5, 2.6 * fscale), seed ^ 0x1b873593u, 229u) - 0.5;
+    /* СЧ-шум — наоборот, по другой оси */
+    float mf_a = vnoise(rot2(frag, cc_perp.x, cc_perp.y) / max(2.0, 11.0 * fscale), seed ^ 0x2545f491u, 227u) - 0.5;
+    float mf_b = vnoise(rot2(frag, cc_dir.x, cc_dir.y) / max(2.0, 11.0 * fscale), seed ^ 0x9e3779b9u, 233u) - 0.5;
+    float along = (hf_a * 1.35 + mf_b * 2.10) * edge_chew * chew_mix * min(1.85, max(0.85, fscale));
+    float across = (hf_b * 1.35 + mf_a * 2.10) * edge_chew * chew_mix * min(1.85, max(0.85, fscale));
+    p_ink = clamp(p_ink + (cc_dir * along + cc_perp * across) * texel, texel * 0.5, 1.0 - texel * 0.5);
   }
 
   vec3 c0 = sample_src(p_ink, texel);
@@ -220,11 +228,15 @@ void main() {
       float gran = (0.5 - pm.r) * 0.32 * smoothstep(0.05, 0.55, k_now) * (1.0 - smoothstep(0.75, 1.0, k_now));
       float mod_k = 1.0 + pooling * (0.28 * edge_ring + gran - 0.14 * inner_flat * (0.4 + 0.6 * pm.r));
       /* Макро-разводы плотности пигмента (убирают «обоеобразную» сетку на акварели):
-         медленный повёрнутый 2-октавный шум со средним строго 0.5 даёт деликатные ±5-8%
-         разводы концентрации краски по крупным заливкам (небо, одежда), не трогая
-         белую бумагу и чистый чёрный контур. */
-      float wash = fbm_rot2(frag / max(2.0, 70.0 * fscale), seed ^ 0x27d4eb2du, 401u);
-      float wash_mod = (wash - 0.5) * 0.16 * pooling * smoothstep(0.04, 0.30, k_now) * (1.0 - smoothstep(0.78, 0.98, k_now));
+         медленный повёрнутый 2-октавный шум со средним строго 0.5 даёт мягкие разводы
+         концентрации краски по крупным заливкам (небо, одежда), не трогая белую бумагу
+         и чистый чёрный контур.
+         Амплитуда 0.45: у 2-октавного fbm σ ≈ 0.14, поэтому wash_mod даёт ~±4% плотности
+         (при 0.16 было бы ±1.3% — глазом не ловилось).
+         Масштаб 200 * fscale (≈14% меньшей стороны листа): разводы должны быть КРУПНЫМИ,
+         иначе мелкая сетка разводов сама становится «обоями» и бьёт по плоским заливкам. */
+      float wash = fbm_rot2(frag / max(2.0, 200.0 * fscale), seed ^ 0x27d4eb2du, 401u);
+      float wash_mod = (wash - 0.5) * 0.45 * pooling * smoothstep(0.04, 0.30, k_now) * (1.0 - smoothstep(0.78, 0.98, k_now));
       mod_k = mod_k + wash_mod;
       ink_rgb = clamp(1.0 - (1.0 - ink_rgb) * mod_k, 0.0, 1.0);
     }

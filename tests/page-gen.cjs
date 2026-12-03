@@ -429,6 +429,26 @@ const M = srcMap(W, H); const top = M.top, bh = M.bh;
     const r2 = prender(csc, { plateMisreg: 2.0, fiberStrength: 0.6, seed: 4242 });
     const sd = diff(r1, r2, 0, 0, 256, 256);
     log('P18 seed variance (>3)', sd > 3 ? sd : false); }
+  // P19: макро-разводы (wash) реально читаются — по итогам аудита (амплитуда была ±1.3%, глазом не ловилось)
+  { const wcv = document.createElement('canvas'); wcv.width = 512; wcv.height = 512;
+    const wg = wcv.getContext('2d'); wg.fillStyle = '#808080'; wg.fillRect(0, 0, 512, 512);
+    const q0 = prender(wcv, { inkPooling: 0 });
+    const q1 = prender(wcv, { inkPooling: 0.6 });
+    /* Низкочастотная составляющая разности (блочные средние 64 px) — это и есть разводы;
+       мелкая грануляция внутри блока усредняется. */
+    const bm = [];
+    for (let by = 0; by < 512; by += 64) for (let bx = 0; bx < 512; bx += 64) {
+      let s = 0, n = 0;
+      for (let y = by; y < by + 64; y += 2) for (let x = bx; x < bx + 64; x += 2) {
+        const i = (y * 512 + x) * 4;
+        s += 0.2126 * (q1.px[i] - q0.px[i]) + 0.7152 * (q1.px[i + 1] - q0.px[i + 1]) + 0.0722 * (q1.px[i + 2] - q0.px[i + 2]);
+        n++;
+      }
+      bm.push(s / n);
+    }
+    const mu = bm.reduce((a, b) => a + b, 0) / bm.length;
+    const sdw = Math.sqrt(bm.reduce((a, b) => a + (b - mu) * (b - mu), 0) / bm.length);
+    log('P19 wash macro visible (blockSD > 1.5)', sdw > 1.5 ? sdw : false); }
   paper.dispose();
 }
 document.getElementById('out').textContent = JSON.stringify(R, null, 1);

@@ -93,6 +93,7 @@ const checks = [
   ['P17 Бумага: активность сдвига plateMisreg 2.0 (> 5)', (v) => typeof v['P17 plateMisreg active 2.0 (>5)'] === 'number'],
   ['P18 Бумага: живой спавн пор (монотонно, точечно, без болота)', (v) => typeof v['P18 pinhole spawn monotonic & clustered'] === 'string'],
   ['P18 Бумага: разные seed дают разный результат (> 3)', (v) => typeof v['P18 seed variance (>3)'] === 'number'],
+  ['P19 Бумага: макро-разводы пигмента реально читаются (> 1.5)', (v) => typeof v['P19 wash macro visible (blockSD > 1.5)'] === 'number' && v['P19 wash macro visible (blockSD > 1.5)'] > 1.5],
 ];
 const uiChecks = [
   ['R10 первый кадр сразу после загрузки', (v) => v['R10 nonblack px right after load (>0)'] > 0],

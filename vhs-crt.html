@@ -1343,7 +1343,9 @@ float cell_tooth(vec2 p, uint s, uint salt) {
    Геометрия поры (центр, угол, вытянутость, радиус) зависит только от хэша ячейки и НЕ зависит
    от pin_amt, поэтому рост ползунка добавляет НОВЫЕ поры в новых местах, а не раздувает старые
    в гигантские лужи (монотонность по pin_amt сохраняется).
-   Инвариант отсутствия обрезки: |off| <= 0.24 и радиус <= 0.20 => 0.44 < 0.50 (половина ячейки). */
+   Инвариант отсутствия обрезки: |off| <= 0.24 и радиус <= 0.20 => 0.44 < 0.50 (половина ячейки).
+   Нижняя граница радиуса 0.10 (не 0.05) — иначе на малом fscale поры вырождались в
+   субпиксельную пыль (радиус < 0.5 px) и мерцали вместо того, чтобы читаться порами. */
 float pore_layer(vec2 fp, float sz, float dens, float pin_amt, float c_mod, uint s, uint salt, float absorb) {
   if (sz < 1.0) return 0.0;
   vec2 gp = fp / sz;
@@ -1357,9 +1359,11 @@ float pore_layer(vec2 fp, float sz, float dens, float pin_amt, float c_mod, uint
   vec2 off = (vec2(rnd(ch, salt + 3u), rnd(ch, salt + 5u)) - 0.5) * 0.48; /* ±0.24 */
   float ang = rnd(ch, salt + 7u) * 6.2831853;
   float elong = 1.0 + 1.6 * rnd(ch, salt + 9u);                          /* 1.0..2.6 */
-  float rr = 0.05 + 0.15 * rnd(ch, salt + 11u);                         /* <= 0.20 */
+  float rr = 0.10 + 0.10 * rnd(ch, salt + 11u);                         /* 0.10..0.20 */
   /* Лёгкая неровность края от впитываемости бумаги (absorb) */
   float rr_e = rr * (1.0 + (absorb - 0.5) * 0.30);
+  /* Вытянутость сжимает minor-полуось, поэтому габарит поры = rr, а не rr*elong:
+     суммарно |off| + rr*1.15 = 0.47 < 0.50 — обрезки границей ячейки нет. */
   vec2 dv = rot2(fl - off, cos(ang), sin(ang));
   vec2 q = vec2(dv.x / max(rr_e, 1e-4), dv.y / max(rr_e / elong, 1e-4));
   return (1.0 - smoothstep(0.55, 1.0, length(q))) * (0.38 + 0.62 * pin_amt);
@@ -1392,10 +1396,14 @@ void main() {
   ) * (3.2 * fscale);
   vec2 fw = frag + warp;
   float clump = vnoise(fw / max(2.0, 2.4 * fscale), seed, 17u);
-  /* Направление отлива (волокон) берётся от seed: у анизотропной бумаги почти вдоль отлива ±10°,
-     у изотропной — произвольный угол. Каждое из трёх направлений волокон получает свой разброс
-     угла и масштаба (0.88..1.14), чтобы разные seed не давали одинаковых колец в Фурье-спектре. */
-  float grain_ang = mix(rnd(seed, 3u) * 6.2831853, (rnd(seed, 4u) - 0.5) * 0.35, aniso);
+  /* Направление отлива (волокон) берётся от seed: разброс угла масштабируется анизотропией —
+     у изотропной бумаги произвольное направление (±180°), у газетной/манги почти вдоль
+     отлива (±10°). Используется ОДИН rnd с масштабируемым разбросом: интерполяция двух
+     независимых случайных углов давала произвольный «серединный» угол при aniso ~ 0.5
+     и вращала волокна как стрелку часов при перетаскивании ползунка.
+     Каждое из трёх направлений волокон получает свой разброс угла и масштаба
+     (0.88..1.14), чтобы разные seed не давали одинаковых колец в Фурье-спектре. */
+  float grain_ang = (rnd(seed, 4u) - 0.5) * mix(6.2831853, 0.35, aniso);
   float a1 = grain_ang + (rnd(seed, 301u) - 0.5) * 0.30;
   float a2 = grain_ang + 0.5235988 + (rnd(seed, 307u) - 0.5) * 0.30;
   float a3 = grain_ang - 0.5235988 + (rnd(seed, 311u) - 0.5) * 0.30;
@@ -1416,7 +1424,8 @@ void main() {
   if (wc_morph > 0.01) {
     /* Органический рельеф холодного прессования: ячейки со случайными центрами вместо
        квадратного билинейного шума + мягкая крупная неровность листа.
-       Считается только для гладкой бумаги, на гладкой не тратим GPU (wc_morph <= 0.01 -> cold_press = 0.5). */
+       Считается только для гладкой (акварельной) бумаги: на плотной волокнистой не тратим GPU
+       (wc_morph <= 0.01 -> cold_press = 0.5). */
     float cs = max(4.5, 8.5 * fscale);
     float ta = rnd(seed, 337u) * 6.2831853;
     vec2 wpc1 = rot2((frag + warp * 0.7) / cs, cos(ta), sin(ta));
@@ -1448,8 +1457,8 @@ void main() {
        Низкочастотная кластер-маска: в одних зонах пор гуще, в других почти нет. */
     float p_cluster = smoothstep(0.20, 0.82, fbm_rot(frag / max(2.0, 65.0 * fscale), seed ^ 0x9e3779b9u, 211u));
     float c_mod = mix(0.35, 1.55, p_cluster);
-    /* Слой 1: мелкие микропоры (~7 * fscale) */
-    void_m = max(void_m, pore_layer(frag, 7.0 * fscale, 0.55, pin_amt, c_mod, seed ^ 0x1b873593u, 201u, absorb));
+    /* Слой 1: мелкие микропоры (ячейка 11 * fscale — при малом fscale радиус остаётся >= 0.5 px) */
+    void_m = max(void_m, pore_layer(frag, 11.0 * fscale, 0.55, pin_amt, c_mod, seed ^ 0x1b873593u, 201u, absorb));
     /* Слой 2: средние сколы (~16 * fscale) */
     void_m = max(void_m, pore_layer(frag, 16.0 * fscale, 0.30, pin_amt, c_mod, seed ^ 0x85ebca6bu, 211u, absorb));
     /* Слой 3: редкие крупные проплешины (~36 * fscale) */
@@ -1464,26 +1473,24 @@ void main() {
     float y_macro = vnoise(vec2(roll_p.y / max(2.0, 150.0 * fscale), 0.5), seed ^ 0x2545f491u, 67u);
     float y_mask = mix(0.30, 1.0, smoothstep(0.25, 0.80, y_macro));
 
-    /* Проход 1: узкие продольные полосы сухого валика.
-       Порог узкий (0.72..0.82 при полном skip_amt) и сдвигается вверх на низких значениях,
-       чтобы при малом ползунке полосы не проступали на плоских заливках. */
-    float thr1 = 0.72 + 0.28 * (1.0 - skip_amt);
+    /* Проход 1: узкие продольные полосы сухого валика (фиксированный узкий порог 0.72..0.82) */
     float band1 = vnoise(vec2(roll_p.x / max(2.0, 18.0 * fscale), roll_p.y / max(2.0, 220.0 * fscale)), seed ^ 0xc2b2ae35u, 53u);
-    float skip_raw = smoothstep(thr1, thr1 + 0.10, band1) * y_mask;
+    float skip_raw = smoothstep(0.72, 0.82, band1) * y_mask;
 
     /* Проход 2: локальные пятна пыли офсетной пластины (включается при среднем skip_amt) */
     if (skip_amt > 0.30) {
-      float thr2 = 0.74 + 0.26 * (1.0 - skip_amt);
       float patch_s = vnoise(roll_p / max(2.0, 24.0 * fscale), seed ^ 0x27d4eb2du, 59u);
-      skip_raw = max(skip_raw, smoothstep(thr2, thr2 + 0.10, patch_s) * mix(0.45, 1.0, y_mask) * mix(0.50, 1.0, smoothstep(0.30, 0.65, skip_amt)));
+      skip_raw = max(skip_raw, smoothstep(0.74, 0.84, patch_s) * mix(0.45, 1.0, y_mask) * mix(0.50, 1.0, smoothstep(0.30, 0.65, skip_amt)));
     }
     /* Проход 3: мелкая структура сетки валика (только при высоком skip_amt) */
     if (skip_amt > 0.60) {
-      float thr3 = 0.76 + 0.24 * (1.0 - skip_amt);
       float detail_s = vnoise(roll_p / max(2.0, 5.5 * fscale), seed ^ 0x165667b1u, 61u);
-      skip_raw = max(skip_raw, smoothstep(thr3, thr3 + 0.10, detail_s) * mix(0.30, 0.85, smoothstep(0.60, 1.0, skip_amt)));
+      skip_raw = max(skip_raw, smoothstep(0.76, 0.86, detail_s) * mix(0.30, 0.85, smoothstep(0.60, 1.0, skip_amt)));
     }
-    void_m = max(void_m, clamp(skip_raw, 0.0, 1.0) * (0.50 + 0.50 * skip_amt));
+    /* Амплитуда строго пропорциональна skip_amt: при 0 полос нет вовсе, при 1 — полная сила.
+       Раньше множитель (0.50 + 0.50 * skip_amt) давал скачок 0 -> 0.5 уже при skip_amt ~ 0,
+       т.е. первое же появление полосы выбивало ~44% краски. */
+    void_m = max(void_m, clamp(skip_raw, 0.0, 1.0) * skip_amt * (0.60 + 0.40 * skip_amt));
   }
 
   /* A: вкрапления древесной массы (pulp flecks) + мелкая щепа и пылевидные волоконца (woodSplinters) */
@@ -1668,17 +1675,25 @@ void main() {
   /* Геометрический edgeChew: локальный высокочастотный + среднечастотный сдвиг границы,
      повёрнутый от seed и сгруппированный макро-кластером chew_cluster — часть контура
      остаётся ровной, а соседние участки рвутся и выгрызаются неравномерно.
-     Меняет ФОРМУ края, а не только контраст статичного трафарета. */
+     Меняет ФОРМУ края, а не только контраст статичного трафарета.
+     Смещение 2D: два независимых шума вдоль cc_dir и вдоль перпендикуляра. Один вектор
+     давал паразит — штрихи, параллельные направлению смещения, не грызлись вовсе. */
   float chew_cluster = 0.5;
   if (edge_chew > 0.001) {
     float cc_ang = rnd(seed, 211u) * 6.2831853;
     vec2 cc_dir = vec2(cos(cc_ang), sin(cc_ang));
+    vec2 cc_perp = vec2(-cc_dir.y, cc_dir.x);
     chew_cluster = fbm_rot2(frag / max(2.0, 48.0 * max(0.5, fscale)), seed ^ 0x27d4eb2du, 221u);
     float chew_mix = mix(0.25, 1.35, smoothstep(0.25, 0.80, chew_cluster));
-    float hf = vnoise(rot2(frag, cc_dir.x, cc_dir.y) / max(1.5, 2.6 * fscale), seed ^ 0x165667b1u, 223u) - 0.5;
-    float mf = vnoise(rot2(frag, cc_dir.y, -cc_dir.x) / max(2.0, 11.0 * fscale), seed ^ 0x2545f491u, 227u) - 0.5;
-    float chew_px = (hf * 1.35 + mf * 2.10) * edge_chew * chew_mix * min(1.85, max(0.85, fscale));
-    p_ink = clamp(p_ink + cc_dir * chew_px * texel, texel * 0.5, 1.0 - texel * 0.5);
+    /* ВЧ-шум вдоль направления смещения и ВЧ-шум поперёк — независимые соли */
+    float hf_a = vnoise(rot2(frag, cc_dir.x, cc_dir.y) / max(1.5, 2.6 * fscale), seed ^ 0x165667b1u, 223u) - 0.5;
+    float hf_b = vnoise(rot2(frag, cc_perp.x, cc_perp.y) / max(1.5, 2.6 * fscale), seed ^ 0x1b873593u, 229u) - 0.5;
+    /* СЧ-шум — наоборот, по другой оси */
+    float mf_a = vnoise(rot2(frag, cc_perp.x, cc_perp.y) / max(2.0, 11.0 * fscale), seed ^ 0x2545f491u, 227u) - 0.5;
+    float mf_b = vnoise(rot2(frag, cc_dir.x, cc_dir.y) / max(2.0, 11.0 * fscale), seed ^ 0x9e3779b9u, 233u) - 0.5;
+    float along = (hf_a * 1.35 + mf_b * 2.10) * edge_chew * chew_mix * min(1.85, max(0.85, fscale));
+    float across = (hf_b * 1.35 + mf_a * 2.10) * edge_chew * chew_mix * min(1.85, max(0.85, fscale));
+    p_ink = clamp(p_ink + (cc_dir * along + cc_perp * across) * texel, texel * 0.5, 1.0 - texel * 0.5);
   }
 
   vec3 c0 = sample_src(p_ink, texel);
@@ -1758,11 +1773,15 @@ void main() {
       float gran = (0.5 - pm.r) * 0.32 * smoothstep(0.05, 0.55, k_now) * (1.0 - smoothstep(0.75, 1.0, k_now));
       float mod_k = 1.0 + pooling * (0.28 * edge_ring + gran - 0.14 * inner_flat * (0.4 + 0.6 * pm.r));
       /* Макро-разводы плотности пигмента (убирают «обоеобразную» сетку на акварели):
-         медленный повёрнутый 2-октавный шум со средним строго 0.5 даёт деликатные ±5-8%
-         разводы концентрации краски по крупным заливкам (небо, одежда), не трогая
-         белую бумагу и чистый чёрный контур. */
-      float wash = fbm_rot2(frag / max(2.0, 70.0 * fscale), seed ^ 0x27d4eb2du, 401u);
-      float wash_mod = (wash - 0.5) * 0.16 * pooling * smoothstep(0.04, 0.30, k_now) * (1.0 - smoothstep(0.78, 0.98, k_now));
+         медленный повёрнутый 2-октавный шум со средним строго 0.5 даёт мягкие разводы
+         концентрации краски по крупным заливкам (небо, одежда), не трогая белую бумагу
+         и чистый чёрный контур.
+         Амплитуда 0.45: у 2-октавного fbm σ ≈ 0.14, поэтому wash_mod даёт ~±4% плотности
+         (при 0.16 было бы ±1.3% — глазом не ловилось).
+         Масштаб 200 * fscale (≈14% меньшей стороны листа): разводы должны быть КРУПНЫМИ,
+         иначе мелкая сетка разводов сама становится «обоями» и бьёт по плоским заливкам. */
+      float wash = fbm_rot2(frag / max(2.0, 200.0 * fscale), seed ^ 0x27d4eb2du, 401u);
+      float wash_mod = (wash - 0.5) * 0.45 * pooling * smoothstep(0.04, 0.30, k_now) * (1.0 - smoothstep(0.78, 0.98, k_now));
       mod_k = mod_k + wash_mod;
       ink_rgb = clamp(1.0 - (1.0 - ink_rgb) * mod_k, 0.0, 1.0);
     }
