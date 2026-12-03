@@ -21,12 +21,14 @@ const gen = spawnSync(process.execPath, [path.join(__dirname, 'page-gen.cjs'), p
 if (gen.status !== 0) { console.error(gen.stderr || gen.stdout); process.exit(2); }
 
 const unescape = (s) => s.replace(/&gt;/g, '>').replace(/&lt;/g, '<').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
-function run(page, id) {
-  const r = spawnSync(browser, [
+function run(page, id, w, h) {
+  const args = [
     '--headless=new', '--disable-gpu', '--enable-unsafe-swiftshader', '--use-angle=swiftshader',
-    '--virtual-time-budget=60000', '--user-data-dir=' + path.join(tmp, 'profile-' + id),
+    '--virtual-time-budget=60000', '--user-data-dir=' + path.join(tmp, 'profile-' + id + (w ? '-' + w : '')),
     '--dump-dom', 'file:///' + path.join(tmp, page).replace(/\\/g, '/'),
-  ], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  ];
+  if (w) args.unshift('--window-size=' + w + ',' + h);
+  const r = spawnSync(browser, args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   const m = new RegExp('<pre id="' + id + '">([\\s\\S]*?)</pre>').exec(r.stdout || '');
   if (!m) throw new Error(page + ': нет вывода измерений');
   const text = unescape(m[1]);
@@ -97,7 +99,7 @@ const checks = [
 ];
 const uiChecks = [
   ['R10 первый кадр сразу после загрузки', (v) => v['R10 nonblack px right after load (>0)'] > 0],
-  ['R1 слайдер «Тип маски»', (v) => v['R1 maskType slider present'] === true],
+  ['R1 переключатель «Тип маски»', (v) => v['R1 maskType control present'] === true],
   ['R1 тип 2 в пресете', (v) => v['R1 presets with maskType 2'].length > 0],
   ['R2 colorSpace сохраняется при смене пресета', (v) => v['R2 colorSpace kept after preset'] === 1],
   ['Пресеты: 8 реальных + 5 аниме + 12 художественных', (v) => v['presets real/art'] === '8/5/12' && v['preset buttons'] === 25],
@@ -117,6 +119,22 @@ const uiChecks = [
   ['Вкладка «Бумага и печать»: 12 пресетов и рендер 1-bit демо', (v) => v['paper tab active & 12 presets & rendered'] === true],
   ['R6 value поля file сброшен (1)', (v) => v['R6 input value after change #1'] === '""'],
   ['R6 value поля file сброшен (2)', (v) => v['R6 input value after change #2'] === '""'],
+  ['S1 сегментированный переключатель gutterSide', (v) => v['S1 gutterSide segmented control present'] === true],
+  ['S1 сегмент меняет параметр', (v) => typeof v['S1 gutterSide changed by segment'] === 'number'],
+  ['S2 двойной клик сбрасывает параметр к DEFAULTS', (v) => typeof v['S2 dblclick resets to DEFAULTS'] === 'number'],
+  ['S3 зонд — числовое поле', (v) => v['S3 seed is number input'] === true],
+  ['S3 числовое поле зонда меняет параметр', (v) => v['S3 seed input updates param'] === 4242],
+  ['S4 читаемый бейдж тона бумаги', (v) => typeof v['S4 paperTone readable label'] === 'string'],
+  ['L1 три колонки: пресеты + холст + настройки видны (1280×800)', (v) => v['@1280 L1 left presets visible'] === true && v['@1280 L1 stage visible'] === true && v['@1280 L1 right mix slider visible'] === true],
+  ['L1 колонки стоят рядом и не перекрываются (1280×800)', (v) => v['@1280 L1 three columns side by side'] === true],
+  ['L1 три колонки: пресеты + холст + настройки видны (1440×900)', (v) => v['@1440 L1 left presets visible'] === true && v['@1440 L1 stage visible'] === true && v['@1440 L1 right mix slider visible'] === true],
+  ['L1 колонки стоят рядом и не перекрываются (1440×900)', (v) => v['@1440 L1 three columns side by side'] === true],
+  ['L2 шапка в одну строку < 52px (1280×800)', (v) => v['@1280 L2 header height (<52)'] < 52],
+  ['L2 шапка в одну строку < 52px (1440×900)', (v) => v['@1440 L2 header height (<52)'] < 52],
+  ['L2 слайдер mix виден без прокрутки (1280×800)', (v) => v['@1280 L2 mix slider in view'] === true],
+  ['L2 слайдер mix виден без прокрутки (1440×900)', (v) => v['@1440 L2 mix slider in view'] === true],
+  ['L2 холст шире, чем при сайдбаре 340px + правой панели 310px', (v) => v['@1440 L2 stage wider than 340+310 sidebar'] === true],
+  ['L3 12 пресетов бумаги помещаются в левой колонке', (v) => v['@1440 L3 paper presets visible'] === true && v['@1440 L3 paper presets fit'] === true],
 ];
 
 let failed = 0;
@@ -125,6 +143,11 @@ try {
   const a = run('harness.html', 'out');
   for (const [n, f] of checks) { let ok = false; try { ok = !!f(a); } catch (e) { ok = false; } report(n, ok); }
   const b = run('ui.html', 'uiout');
+  /* Раскладка проверяется на двух десктопных размерах окна */
+  const l1280 = run('layout.html', 'layoutout', 1280, 800);
+  const l1440 = run('layout.html', 'layoutout', 1440, 900);
+  for (const [k, v] of Object.entries(l1280)) b['@1280 ' + k] = v;
+  for (const [k, v] of Object.entries(l1440)) b['@1440 ' + k] = v;
   for (const [n, f] of uiChecks) { let ok = false; try { ok = !!f(b); } catch (e) { ok = false; } report(n, ok); }
   fs.writeFileSync(path.join(__dirname, 'last-measure.json'), JSON.stringify({ shader: a, ui: b }, null, 2));
 } catch (e) {

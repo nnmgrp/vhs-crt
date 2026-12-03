@@ -31,10 +31,22 @@
   const activeEngine = () => (activeTab === 'paper' ? paperApp : app);
   const activeParams = () => (activeTab === 'paper' ? PP : P);
 
+  /* Списки контролов. Блок «Главное» (common) содержит 6 ключевых параметров и открыт по
+     умолчанию; каждый параметр существует в DOM строго в одном экземпляре.
+     kind: 'range' (по умолчанию) | 'num' (числовое поле) | 'seg' (сегментированный переключатель). */
+  const SEGMENTS = {
+    maskType: [[0, 'Решётка'], [1, 'Теневая'], [2, 'Щелевая']],
+    gutterSide: [[-1, 'Лево'], [0, 'Обе'], [1, 'Право']],
+  };
+
   const VHS_CONTROLS = {
     common: [
       ['mix', 'Интенсивность', 0, 1, 0.01],
-      ['seed', 'Зонд шума', 0, 99999, 1],
+      ['saturation', 'Насыщенность', 0, 1.5, 0.01],
+      ['noise', 'Зерно / шум ленты', 0, 0.8, 0.01],
+      ['bleed', 'Растекание цвета', 0, 1, 0.01],
+      ['scanline', 'Строчная развёртка', 0, 1, 0.01],
+      ['curvature', 'Кривизна кинескопа', 0, 1.2, 0.01],
     ],
     color: [
       ['chromaSub', 'Разрежение цвета (4:2:0)', 0, 1, 0.01],
@@ -43,7 +55,6 @@
       ['chromaShift', 'Хрома-сдвиг', 0, 8, 0.1],
       ['aberration', 'Аберрация RGB', 0, 8, 0.1],
       ['chromaDrift', 'Дрейф хромы', 0, 6, 0.05],
-      ['saturation', 'Насыщенность', 0, 1.5, 0.01],
       ['blackLift', 'Подъём чёрного', 0, 0.3, 0.005],
       ['shadowTint', 'Тон теней: − холод · + тепло', -1, 1, 0.01],
       ['contrast', 'Контраст', 0.6, 1.6, 0.01],
@@ -52,10 +63,8 @@
     tape: [
       ['dropout', 'Дропауты', 0, 1, 0.01],
       ['signalLoss', 'Обрыв сигнала (ТВ-снег)', 0, 1, 0.01],
-      ['noise', 'Зерно / шум', 0, 0.8, 0.01],
       ['lumaRing', 'Звон по яркости', 0, 1, 0.01],
       ['blurH', 'Горизонтальный смаз', 0, 2.5, 0.05],
-      ['bleed', 'Растекание цвета', 0, 1, 0.01],
       ['tracking', 'Трекинг-полоса', 0, 1, 0.01],
       ['jitter', 'Дрожание строк', 0, 1, 0.01],
       ['syncPull', 'Изгиб строк от яркости (синхро)', 0, 1, 0.01],
@@ -67,12 +76,10 @@
       ['filmDamage', 'Дефекты 16мм (царапины, пыль, вспышки)', 0, 1, 0.01],
     ],
     crt: [
-      ['curvature', 'Кривизна кинескопа', 0, 1.2, 0.01],
       ['edgeBlur', 'Расфокус краёв ЭЛТ / мягкость', 0, 1, 0.01],
-      ['scanline', 'Строчная развёртка', 0, 1, 0.01],
       ['scanCount', 'Линий на кадр', 60, 720, 1],
       ['maskStrength', 'Апертурная маска', 0, 1, 0.01],
-      ['maskType', 'Тип маски (0 решётка · 1 теневая · 2 щелевая)', 0, 2, 1],
+      ['maskType', 'Тип маски', 0, 2, 1, 'seg', SEGMENTS.maskType],
     ],
     glow: [
       ['bloom', 'Свечение (bloom)', 0, 1, 0.01],
@@ -89,15 +96,14 @@
   const PAPER_CONTROLS = {
     common: [
       ['mix', 'Интенсивность', 0, 1, 0.01],
-      ['seed', 'Зонд бумаги', 0, 99999, 1],
       ['colorMode', 'Цветность (0 ч/б ↔ 1 цвет ↔ 2 дуотон)', 0, 2, 0.01],
+      ['paperTone', 'Тон бумаги', 0, 3, 0.05],
+      ['paperYellow', 'Желтизна бумаги', 0, 1, 0.01],
+      ['fiberStrength', 'Фактура волокон', 0, 1, 0.01],
+      ['fiberScale', 'Масштаб фактуры', 0.4, 3.0, 0.05],
     ],
     paper: [
-      ['paperTone', 'Тон (0 бел · 1 крем · 2 газ · 3 senkashi)', 0, 3, 0.05],
-      ['paperYellow', 'Желтизна бумаги', 0, 1, 0.01],
       ['paperBright', 'Светлота бумаги', 0.65, 1.0, 0.01],
-      ['fiberStrength', 'Фактура волокон', 0, 1, 0.01],
-      ['fiberScale', 'Масштаб волокон', 0.4, 3.0, 0.05],
       ['grainAniso', 'Направленность волокон', 0, 1, 0.01],
       ['emboss', 'Тиснение рельефа бумаги', 0, 1, 0.01],
       ['bumpLight', 'Рельеф под лампой сканера', 0, 1, 0.01],
@@ -123,7 +129,7 @@
       ['backScale', 'Масштаб оборота', 0.9, 1.1, 0.005],
     ],
     scan: [
-      ['gutterSide', 'Сторона корешка (−1 лев · 0 обе · +1 прав)', -1, 1, 1],
+      ['gutterSide', 'Сторона корешка', -1, 1, 1, 'seg', SEGMENTS.gutterSide],
       ['gutterShadow', 'Тень корешка переплёта', 0, 1, 0.01],
       ['gutterCurl', 'Изгиб страницы у корешка', 0, 1, 0.01],
       ['skew', 'Перекос листа (°)', -1.5, 1.5, 0.05],
@@ -139,25 +145,55 @@
   };
 
   const fmt = (v, step) => (step >= 1 ? String(Math.round(v)) : v.toFixed(step < 0.01 ? 3 : 2));
+  const TONE_NAMES = ['бел', 'крем', 'газ', 'senkashi'];
 
-  function makeSlider(host, tab, paramsObj, name, label, min, max, step) {
+  /* Читаемое значение параметра в подписи: у тона бумаги — с названием тона */
+  function valueText(name, v, step) {
+    if (name === 'paperTone') {
+      const t = TONE_NAMES[Math.max(0, Math.min(3, Math.round(v)))];
+      return fmt(v, step) + ' · ' + t;
+    }
+    return fmt(v, step);
+  }
+
+  /* Синхронизация одного контрола с текущим значением параметра */
+  function syncControl(el, paramsObj) {
+    const name = el.dataset.param;
+    const val = paramsObj[name];
+    const seg = el.querySelector('.seg');
+    if (seg) {
+      let active = null;
+      seg.querySelectorAll('button').forEach((b) => {
+        const on = Number(b.dataset.v) === Number(val);
+        b.classList.toggle('active', on);
+        if (on) active = b;
+      });
+      el.querySelector('.lbl span:last-child').textContent = active ? active.textContent : '';
+      return;
+    }
+    const inp = el.querySelector('input');
+    if (!inp) return;
+    if (inp.type === 'number') inp.value = Math.round(val);
+    else inp.value = val;
+    el.querySelector('.lbl span:last-child').textContent = valueText(name, val, parseFloat(inp.step));
+  }
+
+  function makeSlider(host, tab, paramsObj, name, label, min, max, step, kind, segOpts) {
     const wrap = document.createElement('div');
     wrap.className = 'slider';
     wrap.dataset.tab = tab;
     wrap.dataset.param = name;
     const row = document.createElement('div');
     row.className = 'lbl';
+    row.title = 'Двойной клик — сброс к значению по умолчанию';
     const l = document.createElement('span');
     l.textContent = label;
     const v = document.createElement('span');
-    v.textContent = fmt(paramsObj[name], step);
+    v.textContent = valueText(name, paramsObj[name], step);
     row.append(l, v);
-    const inp = document.createElement('input');
-    inp.type = 'range';
-    inp.min = min; inp.max = max; inp.step = step;
-    inp.value = paramsObj[name];
-    inp.setAttribute('aria-label', label);
-    inp.addEventListener('input', () => {
+
+    const defaults = tab === 'paper' ? PAPER_DEFAULTS : DEFAULTS;
+    const setVal = (num) => {
       if (comparing) {
         if (name === 'mix') {
           comparing = false;
@@ -167,17 +203,71 @@
           setCompare(false);
         }
       }
-      paramsObj[name] = parseFloat(inp.value);
-      v.textContent = fmt(paramsObj[name], step);
+      paramsObj[name] = num;
       schedule();
+    };
+    const refresh = () => { v.textContent = valueText(name, paramsObj[name], step); };
+
+    /* Сброс одного параметра по двойному клику на подписи */
+    row.addEventListener('dblclick', () => {
+      if (!(name in defaults)) return;
+      setVal(defaults[name]);
+      syncControl(wrap, paramsObj);
+      refresh();
     });
-    wrap.append(row, inp);
+
+    if (kind === 'seg') {
+      const seg = document.createElement('div');
+      seg.className = 'seg';
+      for (const [val, title] of segOpts) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = title;
+        b.dataset.v = val;
+        b.addEventListener('click', () => {
+          setVal(Number(val));
+          syncControl(wrap, paramsObj);
+        });
+        seg.append(b);
+      }
+      wrap.append(row, seg);
+    } else if (kind === 'num') {
+      const inp = document.createElement('input');
+      inp.type = 'number';
+      inp.min = min; inp.max = max; inp.step = 1;
+      inp.value = Math.round(paramsObj[name]);
+      inp.setAttribute('aria-label', label);
+      const apply = (normalize) => {
+        let n = Math.round(parseFloat(inp.value));
+        if (!isFinite(n)) n = Math.round(paramsObj[name]);
+        n = Math.min(max, Math.max(min, n));
+        setVal(n);
+        refresh();
+        if (normalize) inp.value = n;
+      };
+      inp.addEventListener('input', () => apply(false));
+      inp.addEventListener('change', () => apply(true));
+      wrap.append(row, inp);
+    } else {
+      const inp = document.createElement('input');
+      inp.type = 'range';
+      inp.min = min; inp.max = max; inp.step = step;
+      inp.value = paramsObj[name];
+      inp.setAttribute('aria-label', label);
+      inp.addEventListener('input', () => {
+        setVal(parseFloat(inp.value));
+        refresh();
+      });
+      wrap.append(row, inp);
+    }
     host.append(wrap);
   }
 
   function buildRows(list, sel, tab, paramsObj) {
     const host = $(sel);
-    for (const [name, label, min, max, step] of list) makeSlider(host, tab, paramsObj, name, label, min, max, step);
+    for (const [name, label, min, max, step, kind, segOpts] of list) {
+      makeSlider(host, tab, paramsObj, name, label, min, max, step, kind, segOpts);
+    }
   }
 
   buildRows(VHS_CONTROLS.common, '#s-common', 'vhs', P);
@@ -191,6 +281,10 @@
   buildRows(PAPER_CONTROLS.ink, '#p-ink', 'paper', PP);
   buildRows(PAPER_CONTROLS.plate, '#p-plate', 'paper', PP);
   buildRows(PAPER_CONTROLS.scan, '#p-scan', 'paper', PP);
+
+  /* Зонд (Seed) — числовое поле в компактном блоке правой панели */
+  makeSlider($('#vhs-seed'), 'vhs', P, 'seed', 'Зонд шума', 0, 99999, 1, 'num');
+  makeSlider($('#p-seed'), 'paper', PP, 'seed', 'Зонд бумаги', 0, 99999, 1, 'num');
 
   const csBtn = $('#cs');
   function syncCs() {
@@ -224,11 +318,8 @@
 
   function syncSliders() {
     document.querySelectorAll('.slider').forEach((el) => {
-      const name = el.dataset.param;
       const obj = el.dataset.tab === 'paper' ? PP : P;
-      const inp = el.querySelector('input');
-      inp.value = obj[name];
-      el.querySelector('.lbl span:last-child').textContent = fmt(obj[name], parseFloat(inp.step));
+      syncControl(el, obj);
     });
     syncCs();
     syncPaperButtons();
@@ -551,9 +642,37 @@
       ? currentSource
       : (activeTab === 'paper' ? window.__demoMangaFrame() : window.__demoFrame());
     loadSource(src);
+    updateStageFit();
   }
   tabVhsBtn.addEventListener('click', () => switchTab('vhs'));
   tabPaperBtn.addEventListener('click', () => switchTab('paper'));
+
+  /* Переключатель боковых панелей для узких экранов (<= 1180px):
+     «Пресеты» показывает левую колонку, «Настройки» — правую. */
+  const panelPresetsBtn = $('#panel-presets');
+  const panelSettingsBtn = $('#panel-settings');
+  function setPanel(which) {
+    document.body.dataset.panel = which;
+    if (panelPresetsBtn) panelPresetsBtn.classList.toggle('active', which === 'presets');
+    if (panelSettingsBtn) panelSettingsBtn.classList.toggle('active', which === 'settings');
+    updateStageFit();
+  }
+  panelPresetsBtn?.addEventListener('click', () => setPanel('presets'));
+  panelSettingsBtn?.addEventListener('click', () => setPanel('settings'));
+
+  /* Холст пересчитывает размеры при смене раскладки, панелей и вкладок */
+  function updateStageFit() {
+    if (!stage || !cwrap) return;
+    const eng = activeEngine();
+    stage.style.setProperty('--cw', eng.size.w + 'px');
+    stage.style.setProperty('--ch', eng.size.h + 'px');
+    drawOrigView();
+  }
+  let stageFitRaf = 0;
+  window.addEventListener('resize', () => {
+    if (stageFitRaf) cancelAnimationFrame(stageFitRaf);
+    stageFitRaf = requestAnimationFrame(() => { stageFitRaf = 0; updateStageFit(); });
+  });
 
   /* Зум холста: Вписать -> 100% -> 200% -> 400% + перетаскивание сцены */
   const zoomBtn = $('#zoom');
@@ -635,6 +754,7 @@
       const on = cwrap.classList.toggle('split-on');
       splitBtn.classList.toggle('active', on);
       if (on) drawOrigView();
+      updateStageFit();
     });
     cwrap.addEventListener('pointerdown', (e) => {
       if (!cwrap.classList.contains('split-on')) return;

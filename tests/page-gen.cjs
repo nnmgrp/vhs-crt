@@ -471,7 +471,7 @@ const ui = `<pre id="uiout">PENDING</pre><script>
   const px = new Uint8Array(cv.width * cv.height * 4); gl.readPixels(0, 0, cv.width, cv.height, gl.RGBA, gl.UNSIGNED_BYTE, px);
   let nz = 0; for (let i = 0; i < px.length; i += 4) if (px[i] | px[i + 1] | px[i + 2]) nz++;
   R['R10 nonblack px right after load (>0)'] = nz;
-  R['R1 maskType slider present'] = !!document.querySelector('[data-param=maskType] input');
+  R['R1 maskType control present'] = !!document.querySelector('[data-param=maskType] .seg');
   R['R1 presets with maskType 2'] = Object.entries(VHS.PRESETS).filter(([, p]) => p.maskType === 2).map(([k]) => k).join(',');
   document.getElementById('cs').click();
   document.querySelectorAll('#presets button')[2].click();
@@ -545,8 +545,74 @@ const ui = `<pre id="uiout">PENDING</pre><script>
   let loads = 0; const sz = () => document.getElementById('imeta').textContent;
   for (let i = 0; i < 2; i++) { const dt = new DataTransfer(); dt.items.add(f); inp.files = dt.files; inp.dispatchEvent(new Event('change')); R['R6 input value after change #' + (i + 1)] = JSON.stringify(inp.value); await new Promise((r) => setTimeout(r, 300)); }
   R['R6 imeta after loads'] = sz();
+  // S1: сегментированный переключатель дискретного режима (gutterSide) меняет параметр
+  document.getElementById('panel-settings').click();
+  document.getElementById('tab-paper').click();
+  const gsSeg = document.querySelector('.slider[data-param="gutterSide"] .seg');
+  R['S1 gutterSide segmented control present'] = !!gsSeg && gsSeg.querySelectorAll('button').length === 3 ? true : false;
+  const gsBefore = window.__paperApp.params.gutterSide;
+  const gsBtns = gsSeg ? gsSeg.querySelectorAll('button') : [];
+  gsBtns[2].click();
+  R['S1 gutterSide changed by segment'] = window.__paperApp.params.gutterSide !== gsBefore ? window.__paperApp.params.gutterSide : false;
+  // S2: двойной клик по подписи слайдера возвращает параметр к PAPER.DEFAULTS
+  const gsLbl = document.querySelector('.slider[data-param="gutterSide"] .lbl');
+  gsLbl.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+  R['S2 dblclick resets to DEFAULTS'] = window.__paperApp.params.gutterSide === PAPER.DEFAULTS.gutterSide ? window.__paperApp.params.gutterSide : false;
+  // S3: зонд — числовое поле (не range) и обновление параметра
+  const seedInp = document.querySelector('.slider[data-param="seed"][data-tab="paper"] input');
+  R['S3 seed is number input'] = seedInp && seedInp.type === 'number' ? true : false;
+  if (seedInp) {
+    seedInp.value = '4242';
+    seedInp.dispatchEvent(new Event('input'));
+  }
+  R['S3 seed input updates param'] = window.__paperApp.params.seed === 4242 ? window.__paperApp.params.seed : false;
+  // S4: читаемый бейдж тона бумаги
+  document.getElementById('tab-paper').click();
+  const toneLbl = document.querySelector('.slider[data-param="paperTone"] .lbl span:last-child');
+  R['S4 paperTone readable label'] = toneLbl && toneLbl.textContent.indexOf('·') > 0 ? toneLbl.textContent : false;
+  document.getElementById('tab-vhs').click();
+  document.getElementById('panel-presets').click();
 } catch (e) { R.ERR = String(e.stack || e); }
 document.getElementById('uiout').textContent = JSON.stringify(R, null, 1); })();
 </script>`;
 fs.writeFileSync(path.join(out, 'ui.html'), app.replace('</script>\n</body>', '</script>\n' + ui + '\n</body>'));
+
+// Страница приложения + проверки 3-колоночной раскладки (запускается на разных размерах окна)
+const layout = `<pre id="layoutout">PENDING</pre><script>
+(async () => { const R = {}; try {
+  const q = (s) => document.querySelector(s);
+  const rect = (el) => el.getBoundingClientRect();
+  const shown = (el) => !!el && rect(el).width > 0 && rect(el).height > 0;
+  const vw = window.innerWidth, vh = window.innerHeight;
+  R['L0 viewport'] = vw + 'x' + vh;
+  const la = q('aside.sidebar-left');
+  const ra = q('aside.sidebar-right');
+  const stage = q('#stage');
+  const presets = q('#presets');
+  const mix = q('.slider[data-param="mix"]');
+  R['L1 left presets visible'] = shown(presets);
+  R['L1 stage visible'] = shown(stage);
+  R['L1 right mix slider visible'] = shown(mix);
+  const lr = rect(la), sr = rect(stage), rr = rect(ra);
+  /* Три колонки стоят рядом и не перекрываются */
+  R['L1 three columns side by side'] = (lr.right <= sr.left + 1 && sr.right <= rr.left + 1) ? true : false;
+  /* Шапка не переносится на две строки */
+  const hh = Math.round(rect(q('header')).height);
+  R['L2 header height (<52)'] = hh;
+  /* Слайдер mix виден в области просмотра правой панели без прокрутки */
+  const mr = rect(mix);
+  R['L2 mix slider in view'] = (shown(mix) && mr.top >= rr.top - 1 && mr.bottom <= rr.bottom + 1) ? true : false;
+  R['L2 stage width'] = Math.round(sr.width);
+  /* Холст шире, чем при наивной раскладке «старый сайдбар 340px + правая панель 310px» */
+  R['L2 stage wider than 340+310 sidebar'] = Math.round(sr.width) > vw - 650 ? true : false;
+  /* Все 12 пресетов бумаги должны помещаться в левой колонке без прокрутки */
+  document.getElementById('tab-paper').click();
+  const ppre = q('#p-presets');
+  R['L3 paper presets visible'] = shown(ppre);
+  R['L3 paper presets fit'] = (ppre.scrollHeight <= rect(ppre.parentElement).height + 2) ? true : false;
+  document.getElementById('tab-vhs').click();
+} catch (e) { R.ERR = String(e.stack || e); }
+document.getElementById('layoutout').textContent = JSON.stringify(R, null, 1); })();
+</script>`;
+fs.writeFileSync(path.join(out, 'layout.html'), app.replace('</script>\n</body>', '</script>\n' + layout + '\n</body>'));
 console.log('ok');

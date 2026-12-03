@@ -27,35 +27,57 @@
     overflow: hidden;
   }
   header {
-    display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px;
-    padding: 8px 16px;
+    display: flex; align-items: center; gap: 8px 12px;
+    padding: 6px 14px;
     border-bottom: 1px solid var(--line);
     background: linear-gradient(180deg, #1a1d23, #12141a);
+    min-height: 42px;
   }
   header h1 { font-size: 15px; margin: 0; letter-spacing: .04em; font-weight: 600; white-space: nowrap; }
   header h1 span { color: var(--accent); }
-  .tag { font: 11px/1 var(--mono); color: var(--muted); border: 1px solid var(--line); padding: 4px 7px; border-radius: 4px; white-space: nowrap; }
   .tabs { display: inline-flex; background: #101217; border: 1px solid var(--line); border-radius: 7px; padding: 2px; gap: 2px; }
   .tabs button { padding: 4px 10px; font-size: 12px; border: none; background: transparent; color: var(--muted); border-radius: 5px; }
   .tabs button.active { background: var(--accent); color: #17120d; font-weight: 600; }
-  header .bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-  header .bar button { padding: 5px 9px; font-size: 12px; }
+  .panel-switch { display: none; background: #101217; border: 1px solid var(--line); border-radius: 7px; padding: 2px; gap: 2px; }
+  .panel-switch button { padding: 4px 10px; font-size: 12px; border: none; background: transparent; color: var(--muted); border-radius: 5px; }
+  .panel-switch button.active { background: var(--accent-2); color: #0e1513; font-weight: 600; }
   body[data-tab="vhs"] .only-paper { display: none; }
   body[data-tab="paper"] .only-vhs { display: none; }
   body[data-tab="vhs"] #paper-view { display: none; }
   body[data-tab="paper"] #view { display: none; }
-  main { display: grid; grid-template-columns: 340px 1fr; min-height: 0; }
-  aside {
+
+  /* --- 3-колоночный редактор --- */
+  main { display: grid; grid-template-columns: 260px 1fr 310px; min-height: 0; }
+  .sidebar-left {
     border-right: 1px solid var(--line);
     overflow-y: auto;
     background: var(--panel);
-    padding: 14px 16px 40px;
+    padding: 12px 13px 32px;
   }
+  .sidebar-right {
+    border-left: 1px solid var(--line);
+    overflow-y: auto;
+    background: var(--panel);
+    padding: 12px 13px 32px;
+  }
+  .panel-head h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .12em; color: var(--muted); margin: 0 0 8px; font-weight: 600; }
+
+  .workspace { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .canvas-bar {
+    display: flex; align-items: center; gap: 5px; flex-wrap: wrap;
+    padding: 6px 10px;
+    border-bottom: 1px solid var(--line);
+    background: #12141a;
+  }
+  .canvas-bar button { padding: 4px 8px; font-size: 11.5px; }
+  .canvas-bar .meta { margin-left: auto; margin-top: 0; white-space: nowrap; }
+
   .stage {
+    flex: 1 1 auto;
     display: flex; align-items: center; justify-content: center;
     background:
       radial-gradient(circle at 50% 40%, #1c1f26, #0a0b0e 70%);
-    padding: 24px;
+    padding: 18px;
     min-height: 0;
     overflow: auto;
     position: relative;
@@ -68,7 +90,7 @@
   canvas {
     display: block;
     max-width: 100%;
-    max-height: calc(100vh - 120px);
+    max-height: calc(100vh - 136px);
     background: #000;
     box-shadow: 0 0 0 1px #000, 0 18px 60px rgba(0,0,0,.7), 0 0 80px rgba(255,138,61,.06);
   }
@@ -94,6 +116,7 @@
   }
   .split-line span:first-child { right: 8px; }
   .split-line span:last-child { left: 8px; color: var(--accent-2); }
+
   .osd-grid { display: grid; gap: 6px; font-size: 12px; }
   .osd-grid label { display: flex; align-items: center; gap: 6px; color: var(--text); cursor: pointer; }
   .osd-grid input[type=text], .osd-grid select {
@@ -113,13 +136,13 @@
   .drop { border: 2px dashed #3a3f4a; border-radius: 10px; padding: 30px 34px; transition: .15s; }
   .drop.hot { border-color: var(--accent); color: var(--text); background: rgba(255,138,61,.05); }
 
-  section { margin-bottom: 18px; }
+  section { margin-bottom: 16px; }
   section > h2 {
     font-size: 11px; text-transform: uppercase; letter-spacing: .12em;
     color: var(--muted); margin: 0 0 8px; font-weight: 600;
   }
-  .row { display: flex; gap: 6px; flex-wrap: wrap; }
-  .sub { flex-basis: 100%; font: 11px var(--mono); color: var(--muted); margin-top: 4px; }
+  .row { display: flex; gap: 5px; flex-wrap: wrap; }
+  .sub { flex-basis: 100%; font: 11px var(--mono); color: var(--muted); margin-top: 6px; }
   button {
     font: inherit; font-size: 12.5px;
     background: var(--panel-2); color: var(--text);
@@ -130,9 +153,20 @@
   button.primary { background: var(--accent); border-color: var(--accent); color: #17120d; font-weight: 600; }
   button.primary:hover { background: #ff9c58; }
   button.active { border-color: var(--accent-2); color: var(--accent-2); }
+  /* Пресеты — компактнее по вертикали, чтобы 12 пресетов бумаги помещались целиком */
+  #presets button, #p-presets button { padding: 5px 8px; font-size: 11.5px; }
+
   .slider { margin-bottom: 9px; }
-  .slider .lbl { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 2px; }
-  .slider .lbl span:last-child { color: var(--accent-2); font-family: var(--mono); font-size: 11.5px; }
+  .seed-row { display: flex; align-items: flex-end; gap: 6px; }
+  .seed-row > .only-vhs, .seed-row > .only-paper { flex: 1 1 auto; min-width: 0; }
+  .seed-row .slider { margin-bottom: 0; }
+  .seed-row > button { flex: 0 0 auto; font-size: 11.5px; padding: 5px 8px; white-space: nowrap; }
+  .slider .lbl {
+    display: flex; justify-content: space-between; align-items: baseline; gap: 8px;
+    font-size: 12px; margin-bottom: 2px; cursor: ns-resize; user-select: none;
+  }
+  .slider .lbl:hover span:first-child { color: var(--accent); }
+  .slider .lbl span:last-child { color: var(--accent-2); font-family: var(--mono); font-size: 11.5px; white-space: nowrap; }
   input[type=range] {
     -webkit-appearance: none; appearance: none; width: 100%; height: 4px;
     background: #2b303a; border-radius: 3px; outline: none;
@@ -145,7 +179,17 @@
     width: 11px; height: 11px; border-radius: 50%;
     background: var(--accent); border: 2px solid #12141a; cursor: pointer;
   }
-  details { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; margin-bottom: 8px; background: #14161b; }
+  input[type=number] {
+    width: 100%; font: 12px var(--mono); color: var(--text);
+    background: var(--panel-2); border: 1px solid var(--line); border-radius: 5px; padding: 4px 7px;
+  }
+  input[type=number]:focus { outline: none; border-color: var(--accent); }
+  /* Сегментированный переключатель дискретных режимов */
+  .seg { display: flex; gap: 3px; }
+  .seg button { flex: 1 1 0; padding: 4px 4px; font-size: 11px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .seg button.active { background: var(--accent-2); border-color: var(--accent-2); color: #0e1513; font-weight: 600; }
+
+  details { border: 1px solid var(--line); border-radius: 6px; padding: 7px 9px; margin-bottom: 7px; background: #14161b; }
   details > summary { cursor: pointer; font-size: 12px; color: var(--text); list-style: none; user-select: none; }
   details > summary::-webkit-details-marker { display: none; }
   details > summary::before { content: "▸ "; color: var(--accent); }
@@ -154,40 +198,45 @@
   .meta { font: 11px var(--mono); color: var(--muted); margin-top: 6px; }
   .err { color: #ff6b6b; font-size: 12px; white-space: pre-wrap; }
   .file { display: none; }
-  @media (max-width: 900px) {
+  .tech { font: 10px/1.4 var(--mono); color: #5d626d; margin-top: 14px; }
+
+  /* --- Адаптив --- */
+  @media (max-width: 1180px) {
+    main { grid-template-columns: 300px 1fr; }
+    .sidebar-left, .sidebar-right { grid-column: 1; grid-row: 1; }
+    .sidebar-right { border-left: none; }
+    body[data-panel="presets"] .sidebar-right { display: none; }
+    body[data-panel="settings"] .sidebar-left { display: none; }
+    .panel-switch { display: inline-flex; }
+  }
+  @media (max-width: 820px) {
     main { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
-    aside { border-right: none; border-bottom: 1px solid var(--line); max-height: 44vh; }
+    .workspace { grid-column: 1; grid-row: 1; }
+    .sidebar-left, .sidebar-right {
+      grid-column: 1; grid-row: 2;
+      border-right: none; border-left: none; border-top: 1px solid var(--line);
+      max-height: 40vh;
+    }
+    canvas { max-height: calc(100vh - 190px); }
   }
 </style>
 </head>
-<body data-tab="vhs">
+<body data-tab="vhs" data-panel="presets">
 <header>
   <h1>VHS <span>/</span> CRT <span>·</span> Печать</h1>
   <div class="tabs" role="tablist" aria-label="Режим деградации">
     <button type="button" id="tab-vhs" class="active" role="tab" aria-selected="true">VHS / CRT</button>
     <button type="button" id="tab-paper" role="tab" aria-selected="false">Бумага и печать</button>
   </div>
-  <span class="tag">WebGL2 · GLSL ES 3.00 · naga-ready</span>
-  <div class="bar">
-    <button type="button" id="seed">Новый зонд</button>
-    <button type="button" id="reset">Сброс</button>
-    <button type="button" id="anim" class="only-vhs">Анимация: выкл</button>
-    <button type="button" id="step" class="only-vhs" title="Шаг вперёд на 1 кадр (1/24 с)">Кадр +1</button>
-    <button type="button" id="cs" class="only-vhs">Цвет: BT.601</button>
-    <button type="button" id="std" class="only-vhs">Стандарт: NTSC (240 линий)</button>
-    <button type="button" id="p-dpi" class="only-paper" title="Физический масштаб волокон и растра (300 / 600 / 1200 / 2400 DPI)">DPI: 600</button>
-    <button type="button" id="p-1bit" class="only-paper active" title="Сохранять острые 1-bit скринтоны (GL_NEAREST на входе)">1-bit: вкл</button>
-    <button type="button" id="p-crop" class="only-paper" title="Для больших 2400 DPI листов: превью 1:1 без сжатия (перетаскивайте область мышью)">1:1 кроп: выкл</button>
-    <button type="button" id="p-back" class="only-paper" title="Загрузить отдельное изображение для просвета обратной стороны листа">Оборот</button>
-    <button type="button" id="compare" title="Клик или удержание Пробел">Сравнить: до</button>
-    <button type="button" id="split" title="Интерактивная шторка До / После на холсте">Шторка</button>
-    <button type="button" id="zoom" title="Переключить масштаб: Вписать / 100% / 200% / 400%">Масштаб: вписать</button>
+  <div class="panel-switch" role="group" aria-label="Боковая панель">
+    <button type="button" id="panel-presets" class="active">Пресеты</button>
+    <button type="button" id="panel-settings">Настройки</button>
   </div>
 </header>
 <main>
-  <aside>
+  <aside class="sidebar-left" aria-label="Изображение, экспорт и пресеты">
     <section>
-      <h2>Изображение</h2>
+      <h2>Изображение и экспорт</h2>
       <div class="row">
         <button type="button" id="pick" class="primary">Загрузить арт</button>
         <button type="button" id="demo">Демо-сцена</button>
@@ -201,7 +250,6 @@
           <input type="checkbox" id="batch-rand" checked> Новый зонд на каждую страницу (Пакет)
         </label>
       </div>
-      <div class="meta" id="imeta">изображение не загружено</div>
       <input class="file" type="file" id="file" accept="image/*">
       <input class="file" type="file" id="back-file" accept="image/*">
       <input class="file" type="file" id="batch-files" accept="image/*" multiple>
@@ -209,45 +257,13 @@
 
     <div class="only-vhs">
       <section>
-        <h2>Пресеты</h2>
+        <h2>Пресеты VHS / CRT</h2>
         <div class="row" id="presets"></div>
         <div class="preset-tools">
           <button type="button" id="preset-copy">Копировать JSON</button>
           <button type="button" id="preset-load">Вставить JSON</button>
           <span class="preset-msg" id="preset-msg"></span>
         </div>
-      </section>
-
-      <section>
-        <h2>Общие</h2>
-        <div id="s-common"></div>
-      </section>
-
-      <section>
-        <h2>VHS-тракт</h2>
-        <details open><summary>Цвет и хрома</summary><div id="s-color"></div></details>
-        <details><summary>Строки и лента</summary><div id="s-tape"></div></details>
-        <details>
-          <summary>OSD / таймкод VHS</summary>
-          <div class="osd-grid">
-            <label><input type="checkbox" id="osd-on"> Показать OSD поверх кадра</label>
-            <select id="osd-mode" aria-label="Режим VHS OSD">
-              <option value="PLAY ▸">PLAY ▸</option>
-              <option value="PAUSE ❚❚">PAUSE ❚❚</option>
-              <option value="REC ●">REC ●</option>
-              <option value="STOP ■">STOP ■</option>
-              <option value="">(без метки)</option>
-            </select>
-            <input type="text" id="osd-right" value="SP  0:14:27" aria-label="Счётчик VHS">
-            <input type="text" id="osd-date" value="AUG. 14 1996" aria-label="Дата VHS">
-          </div>
-        </details>
-      </section>
-
-      <section>
-        <h2>Кинескоп</h2>
-        <details open><summary>Геометрия и маска</summary><div id="s-crt"></div></details>
-        <details><summary>Свечение и цвет</summary><div id="s-glow"></div></details>
       </section>
     </div>
 
@@ -261,36 +277,118 @@
           <span class="preset-msg" id="p-preset-msg"></span>
         </div>
       </section>
-
-      <section>
-        <h2>Общие</h2>
-        <div id="p-common"></div>
-      </section>
-
-      <section>
-        <h2>Бумага и печать</h2>
-        <details open><summary>Бумага и волокна</summary><div id="p-paper"></div></details>
-        <details open><summary>Тушь, растр и потери</summary><div id="p-ink"></div></details>
-        <details><summary>Просвет оборота и пластины</summary><div id="p-plate"></div></details>
-        <details><summary>Сканер и переплёт</summary><div id="p-scan"></div></details>
-      </section>
     </div>
 
     <div class="err" id="err"></div>
+    <div class="tech">WebGL2 · GLSL ES 3.00 · naga-ready</div>
   </aside>
 
-  <div class="stage" id="stage">
-    <div class="canvas-wrap" id="cwrap">
-      <canvas id="view" width="640" height="360"></canvas>
-      <canvas id="paper-view" width="640" height="360"></canvas>
-      <canvas id="orig-view" class="orig-overlay" width="640" height="360" aria-hidden="true"></canvas>
-      <div class="split-line" id="split-line" aria-hidden="true"><span>ДО</span><span>ПОСЛЕ</span></div>
+  <section class="workspace">
+    <div class="canvas-bar">
+      <button type="button" id="compare" title="Клик или удержание Пробел">Сравнить: до</button>
+      <button type="button" id="split" title="Интерактивная шторка До / После на холсте">Шторка</button>
+      <button type="button" id="zoom" title="Переключить масштаб: Вписать / 100% / 200% / 400%">Масштаб: вписать</button>
+      <button type="button" id="reset" title="Сбросить все параметры активной вкладки к значениям по умолчанию">Сброс</button>
+      <button type="button" id="anim" class="only-vhs">Анимация: выкл</button>
+      <button type="button" id="step" class="only-vhs" title="Шаг вперёд на 1 кадр (1/24 с)">Кадр +1</button>
+      <button type="button" id="cs" class="only-vhs">Цвет: BT.601</button>
+      <button type="button" id="std" class="only-vhs">Стандарт: NTSC (240 линий)</button>
+      <button type="button" id="p-dpi" class="only-paper" title="Физический масштаб волокон и растра (300 / 600 / 1200 / 2400 DPI)">DPI: 600</button>
+      <button type="button" id="p-1bit" class="only-paper active" title="Сохранять острые 1-bit скринтоны (GL_NEAREST на входе)">1-bit: вкл</button>
+      <button type="button" id="p-crop" class="only-paper" title="Для больших 2400 DPI листов: превью 1:1 без сжатия (перетаскивайте область мышью)">1:1 кроп: выкл</button>
+      <button type="button" id="p-back" class="only-paper" title="Загрузить отдельное изображение для просвета обратной стороны листа">Оборот</button>
+      <span class="meta" id="imeta">изображение не загружено</span>
     </div>
-    <div class="empty show" id="empty">
-      <div class="drop" id="drop">Перетащите PNG / JPG / WEBP / GIF сюда<br><small>или нажмите «Загрузить арт» · Ctrl+V из буфера</small></div>
-      <div><small>Обработка идёт в браузере, файлы никуда не отправляются.</small></div>
+
+    <div class="stage" id="stage">
+      <div class="canvas-wrap" id="cwrap">
+        <canvas id="view" width="640" height="360"></canvas>
+        <canvas id="paper-view" width="640" height="360"></canvas>
+        <canvas id="orig-view" class="orig-overlay" width="640" height="360" aria-hidden="true"></canvas>
+        <div class="split-line" id="split-line" aria-hidden="true"><span>ДО</span><span>ПОСЛЕ</span></div>
+      </div>
+      <div class="empty show" id="empty">
+        <div class="drop" id="drop">Перетащите PNG / JPG / WEBP / GIF сюда<br><small>или нажмите «Загрузить арт» · Ctrl+V из буфера</small></div>
+        <div><small>Обработка идёт в браузере, файлы никуда не отправляются.</small></div>
+      </div>
     </div>
-  </div>
+  </section>
+
+  <aside class="sidebar-right" aria-label="Параметры обработки">
+    <div class="panel-head"><h2>Настройки</h2></div>
+
+    <div class="seed-block">
+      <div class="lbl" style="display:flex;justify-content:space-between;font-size:11px;color:var(--muted);margin-bottom:4px">
+        <span>Зонд (Seed)</span><span>0…99999</span>
+      </div>
+      <div class="seed-row">
+        <div class="only-vhs" id="vhs-seed"></div>
+        <div class="only-paper" id="p-seed"></div>
+        <button type="button" id="seed" title="Случайный зонд — новая вариация шума и дефектов">Случайный зонд</button>
+      </div>
+    </div>
+
+    <div class="only-vhs">
+      <details open>
+        <summary>Главное</summary>
+        <div id="s-common"></div>
+      </details>
+      <details>
+        <summary>Цвет и хрома</summary>
+        <div id="s-color"></div>
+      </details>
+      <details>
+        <summary>Строки и лента</summary>
+        <div id="s-tape"></div>
+      </details>
+      <details>
+        <summary>Геометрия и маска</summary>
+        <div id="s-crt"></div>
+      </details>
+      <details>
+        <summary>Свечение и цвет</summary>
+        <div id="s-glow"></div>
+      </details>
+      <details>
+        <summary>OSD / таймкод VHS</summary>
+        <div class="osd-grid">
+          <label><input type="checkbox" id="osd-on"> Показать OSD поверх кадра</label>
+          <select id="osd-mode" aria-label="Режим VHS OSD">
+            <option value="PLAY ▸">PLAY ▸</option>
+            <option value="PAUSE ❚❚">PAUSE ❚❚</option>
+            <option value="REC ●">REC ●</option>
+            <option value="STOP ■">STOP ■</option>
+            <option value="">(без метки)</option>
+          </select>
+          <input type="text" id="osd-right" value="SP  0:14:27" aria-label="Счётчик VHS">
+          <input type="text" id="osd-date" value="AUG. 14 1996" aria-label="Дата VHS">
+        </div>
+      </details>
+    </div>
+
+    <div class="only-paper">
+      <details open>
+        <summary>Главное</summary>
+        <div id="p-common"></div>
+      </details>
+      <details>
+        <summary>Бумага и волокна</summary>
+        <div id="p-paper"></div>
+      </details>
+      <details>
+        <summary>Тушь, растр и потери</summary>
+        <div id="p-ink"></div>
+      </details>
+      <details>
+        <summary>Просвет оборота и пластины</summary>
+        <div id="p-plate"></div>
+      </details>
+      <details>
+        <summary>Сканер и переплёт</summary>
+        <div id="p-scan"></div>
+      </details>
+    </div>
+  </aside>
 </main>
 
 <script>
@@ -3905,10 +4003,22 @@ if (typeof window !== 'undefined') {
   const activeEngine = () => (activeTab === 'paper' ? paperApp : app);
   const activeParams = () => (activeTab === 'paper' ? PP : P);
 
+  /* Списки контролов. Блок «Главное» (common) содержит 6 ключевых параметров и открыт по
+     умолчанию; каждый параметр существует в DOM строго в одном экземпляре.
+     kind: 'range' (по умолчанию) | 'num' (числовое поле) | 'seg' (сегментированный переключатель). */
+  const SEGMENTS = {
+    maskType: [[0, 'Решётка'], [1, 'Теневая'], [2, 'Щелевая']],
+    gutterSide: [[-1, 'Лево'], [0, 'Обе'], [1, 'Право']],
+  };
+
   const VHS_CONTROLS = {
     common: [
       ['mix', 'Интенсивность', 0, 1, 0.01],
-      ['seed', 'Зонд шума', 0, 99999, 1],
+      ['saturation', 'Насыщенность', 0, 1.5, 0.01],
+      ['noise', 'Зерно / шум ленты', 0, 0.8, 0.01],
+      ['bleed', 'Растекание цвета', 0, 1, 0.01],
+      ['scanline', 'Строчная развёртка', 0, 1, 0.01],
+      ['curvature', 'Кривизна кинескопа', 0, 1.2, 0.01],
     ],
     color: [
       ['chromaSub', 'Разрежение цвета (4:2:0)', 0, 1, 0.01],
@@ -3917,7 +4027,6 @@ if (typeof window !== 'undefined') {
       ['chromaShift', 'Хрома-сдвиг', 0, 8, 0.1],
       ['aberration', 'Аберрация RGB', 0, 8, 0.1],
       ['chromaDrift', 'Дрейф хромы', 0, 6, 0.05],
-      ['saturation', 'Насыщенность', 0, 1.5, 0.01],
       ['blackLift', 'Подъём чёрного', 0, 0.3, 0.005],
       ['shadowTint', 'Тон теней: − холод · + тепло', -1, 1, 0.01],
       ['contrast', 'Контраст', 0.6, 1.6, 0.01],
@@ -3926,10 +4035,8 @@ if (typeof window !== 'undefined') {
     tape: [
       ['dropout', 'Дропауты', 0, 1, 0.01],
       ['signalLoss', 'Обрыв сигнала (ТВ-снег)', 0, 1, 0.01],
-      ['noise', 'Зерно / шум', 0, 0.8, 0.01],
       ['lumaRing', 'Звон по яркости', 0, 1, 0.01],
       ['blurH', 'Горизонтальный смаз', 0, 2.5, 0.05],
-      ['bleed', 'Растекание цвета', 0, 1, 0.01],
       ['tracking', 'Трекинг-полоса', 0, 1, 0.01],
       ['jitter', 'Дрожание строк', 0, 1, 0.01],
       ['syncPull', 'Изгиб строк от яркости (синхро)', 0, 1, 0.01],
@@ -3941,12 +4048,10 @@ if (typeof window !== 'undefined') {
       ['filmDamage', 'Дефекты 16мм (царапины, пыль, вспышки)', 0, 1, 0.01],
     ],
     crt: [
-      ['curvature', 'Кривизна кинескопа', 0, 1.2, 0.01],
       ['edgeBlur', 'Расфокус краёв ЭЛТ / мягкость', 0, 1, 0.01],
-      ['scanline', 'Строчная развёртка', 0, 1, 0.01],
       ['scanCount', 'Линий на кадр', 60, 720, 1],
       ['maskStrength', 'Апертурная маска', 0, 1, 0.01],
-      ['maskType', 'Тип маски (0 решётка · 1 теневая · 2 щелевая)', 0, 2, 1],
+      ['maskType', 'Тип маски', 0, 2, 1, 'seg', SEGMENTS.maskType],
     ],
     glow: [
       ['bloom', 'Свечение (bloom)', 0, 1, 0.01],
@@ -3963,15 +4068,14 @@ if (typeof window !== 'undefined') {
   const PAPER_CONTROLS = {
     common: [
       ['mix', 'Интенсивность', 0, 1, 0.01],
-      ['seed', 'Зонд бумаги', 0, 99999, 1],
       ['colorMode', 'Цветность (0 ч/б ↔ 1 цвет ↔ 2 дуотон)', 0, 2, 0.01],
+      ['paperTone', 'Тон бумаги', 0, 3, 0.05],
+      ['paperYellow', 'Желтизна бумаги', 0, 1, 0.01],
+      ['fiberStrength', 'Фактура волокон', 0, 1, 0.01],
+      ['fiberScale', 'Масштаб фактуры', 0.4, 3.0, 0.05],
     ],
     paper: [
-      ['paperTone', 'Тон (0 бел · 1 крем · 2 газ · 3 senkashi)', 0, 3, 0.05],
-      ['paperYellow', 'Желтизна бумаги', 0, 1, 0.01],
       ['paperBright', 'Светлота бумаги', 0.65, 1.0, 0.01],
-      ['fiberStrength', 'Фактура волокон', 0, 1, 0.01],
-      ['fiberScale', 'Масштаб волокон', 0.4, 3.0, 0.05],
       ['grainAniso', 'Направленность волокон', 0, 1, 0.01],
       ['emboss', 'Тиснение рельефа бумаги', 0, 1, 0.01],
       ['bumpLight', 'Рельеф под лампой сканера', 0, 1, 0.01],
@@ -3997,7 +4101,7 @@ if (typeof window !== 'undefined') {
       ['backScale', 'Масштаб оборота', 0.9, 1.1, 0.005],
     ],
     scan: [
-      ['gutterSide', 'Сторона корешка (−1 лев · 0 обе · +1 прав)', -1, 1, 1],
+      ['gutterSide', 'Сторона корешка', -1, 1, 1, 'seg', SEGMENTS.gutterSide],
       ['gutterShadow', 'Тень корешка переплёта', 0, 1, 0.01],
       ['gutterCurl', 'Изгиб страницы у корешка', 0, 1, 0.01],
       ['skew', 'Перекос листа (°)', -1.5, 1.5, 0.05],
@@ -4013,25 +4117,55 @@ if (typeof window !== 'undefined') {
   };
 
   const fmt = (v, step) => (step >= 1 ? String(Math.round(v)) : v.toFixed(step < 0.01 ? 3 : 2));
+  const TONE_NAMES = ['бел', 'крем', 'газ', 'senkashi'];
 
-  function makeSlider(host, tab, paramsObj, name, label, min, max, step) {
+  /* Читаемое значение параметра в подписи: у тона бумаги — с названием тона */
+  function valueText(name, v, step) {
+    if (name === 'paperTone') {
+      const t = TONE_NAMES[Math.max(0, Math.min(3, Math.round(v)))];
+      return fmt(v, step) + ' · ' + t;
+    }
+    return fmt(v, step);
+  }
+
+  /* Синхронизация одного контрола с текущим значением параметра */
+  function syncControl(el, paramsObj) {
+    const name = el.dataset.param;
+    const val = paramsObj[name];
+    const seg = el.querySelector('.seg');
+    if (seg) {
+      let active = null;
+      seg.querySelectorAll('button').forEach((b) => {
+        const on = Number(b.dataset.v) === Number(val);
+        b.classList.toggle('active', on);
+        if (on) active = b;
+      });
+      el.querySelector('.lbl span:last-child').textContent = active ? active.textContent : '';
+      return;
+    }
+    const inp = el.querySelector('input');
+    if (!inp) return;
+    if (inp.type === 'number') inp.value = Math.round(val);
+    else inp.value = val;
+    el.querySelector('.lbl span:last-child').textContent = valueText(name, val, parseFloat(inp.step));
+  }
+
+  function makeSlider(host, tab, paramsObj, name, label, min, max, step, kind, segOpts) {
     const wrap = document.createElement('div');
     wrap.className = 'slider';
     wrap.dataset.tab = tab;
     wrap.dataset.param = name;
     const row = document.createElement('div');
     row.className = 'lbl';
+    row.title = 'Двойной клик — сброс к значению по умолчанию';
     const l = document.createElement('span');
     l.textContent = label;
     const v = document.createElement('span');
-    v.textContent = fmt(paramsObj[name], step);
+    v.textContent = valueText(name, paramsObj[name], step);
     row.append(l, v);
-    const inp = document.createElement('input');
-    inp.type = 'range';
-    inp.min = min; inp.max = max; inp.step = step;
-    inp.value = paramsObj[name];
-    inp.setAttribute('aria-label', label);
-    inp.addEventListener('input', () => {
+
+    const defaults = tab === 'paper' ? PAPER_DEFAULTS : DEFAULTS;
+    const setVal = (num) => {
       if (comparing) {
         if (name === 'mix') {
           comparing = false;
@@ -4041,17 +4175,71 @@ if (typeof window !== 'undefined') {
           setCompare(false);
         }
       }
-      paramsObj[name] = parseFloat(inp.value);
-      v.textContent = fmt(paramsObj[name], step);
+      paramsObj[name] = num;
       schedule();
+    };
+    const refresh = () => { v.textContent = valueText(name, paramsObj[name], step); };
+
+    /* Сброс одного параметра по двойному клику на подписи */
+    row.addEventListener('dblclick', () => {
+      if (!(name in defaults)) return;
+      setVal(defaults[name]);
+      syncControl(wrap, paramsObj);
+      refresh();
     });
-    wrap.append(row, inp);
+
+    if (kind === 'seg') {
+      const seg = document.createElement('div');
+      seg.className = 'seg';
+      for (const [val, title] of segOpts) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = title;
+        b.dataset.v = val;
+        b.addEventListener('click', () => {
+          setVal(Number(val));
+          syncControl(wrap, paramsObj);
+        });
+        seg.append(b);
+      }
+      wrap.append(row, seg);
+    } else if (kind === 'num') {
+      const inp = document.createElement('input');
+      inp.type = 'number';
+      inp.min = min; inp.max = max; inp.step = 1;
+      inp.value = Math.round(paramsObj[name]);
+      inp.setAttribute('aria-label', label);
+      const apply = (normalize) => {
+        let n = Math.round(parseFloat(inp.value));
+        if (!isFinite(n)) n = Math.round(paramsObj[name]);
+        n = Math.min(max, Math.max(min, n));
+        setVal(n);
+        refresh();
+        if (normalize) inp.value = n;
+      };
+      inp.addEventListener('input', () => apply(false));
+      inp.addEventListener('change', () => apply(true));
+      wrap.append(row, inp);
+    } else {
+      const inp = document.createElement('input');
+      inp.type = 'range';
+      inp.min = min; inp.max = max; inp.step = step;
+      inp.value = paramsObj[name];
+      inp.setAttribute('aria-label', label);
+      inp.addEventListener('input', () => {
+        setVal(parseFloat(inp.value));
+        refresh();
+      });
+      wrap.append(row, inp);
+    }
     host.append(wrap);
   }
 
   function buildRows(list, sel, tab, paramsObj) {
     const host = $(sel);
-    for (const [name, label, min, max, step] of list) makeSlider(host, tab, paramsObj, name, label, min, max, step);
+    for (const [name, label, min, max, step, kind, segOpts] of list) {
+      makeSlider(host, tab, paramsObj, name, label, min, max, step, kind, segOpts);
+    }
   }
 
   buildRows(VHS_CONTROLS.common, '#s-common', 'vhs', P);
@@ -4065,6 +4253,10 @@ if (typeof window !== 'undefined') {
   buildRows(PAPER_CONTROLS.ink, '#p-ink', 'paper', PP);
   buildRows(PAPER_CONTROLS.plate, '#p-plate', 'paper', PP);
   buildRows(PAPER_CONTROLS.scan, '#p-scan', 'paper', PP);
+
+  /* Зонд (Seed) — числовое поле в компактном блоке правой панели */
+  makeSlider($('#vhs-seed'), 'vhs', P, 'seed', 'Зонд шума', 0, 99999, 1, 'num');
+  makeSlider($('#p-seed'), 'paper', PP, 'seed', 'Зонд бумаги', 0, 99999, 1, 'num');
 
   const csBtn = $('#cs');
   function syncCs() {
@@ -4098,11 +4290,8 @@ if (typeof window !== 'undefined') {
 
   function syncSliders() {
     document.querySelectorAll('.slider').forEach((el) => {
-      const name = el.dataset.param;
       const obj = el.dataset.tab === 'paper' ? PP : P;
-      const inp = el.querySelector('input');
-      inp.value = obj[name];
-      el.querySelector('.lbl span:last-child').textContent = fmt(obj[name], parseFloat(inp.step));
+      syncControl(el, obj);
     });
     syncCs();
     syncPaperButtons();
@@ -4425,9 +4614,37 @@ if (typeof window !== 'undefined') {
       ? currentSource
       : (activeTab === 'paper' ? window.__demoMangaFrame() : window.__demoFrame());
     loadSource(src);
+    updateStageFit();
   }
   tabVhsBtn.addEventListener('click', () => switchTab('vhs'));
   tabPaperBtn.addEventListener('click', () => switchTab('paper'));
+
+  /* Переключатель боковых панелей для узких экранов (<= 1180px):
+     «Пресеты» показывает левую колонку, «Настройки» — правую. */
+  const panelPresetsBtn = $('#panel-presets');
+  const panelSettingsBtn = $('#panel-settings');
+  function setPanel(which) {
+    document.body.dataset.panel = which;
+    if (panelPresetsBtn) panelPresetsBtn.classList.toggle('active', which === 'presets');
+    if (panelSettingsBtn) panelSettingsBtn.classList.toggle('active', which === 'settings');
+    updateStageFit();
+  }
+  panelPresetsBtn?.addEventListener('click', () => setPanel('presets'));
+  panelSettingsBtn?.addEventListener('click', () => setPanel('settings'));
+
+  /* Холст пересчитывает размеры при смене раскладки, панелей и вкладок */
+  function updateStageFit() {
+    if (!stage || !cwrap) return;
+    const eng = activeEngine();
+    stage.style.setProperty('--cw', eng.size.w + 'px');
+    stage.style.setProperty('--ch', eng.size.h + 'px');
+    drawOrigView();
+  }
+  let stageFitRaf = 0;
+  window.addEventListener('resize', () => {
+    if (stageFitRaf) cancelAnimationFrame(stageFitRaf);
+    stageFitRaf = requestAnimationFrame(() => { stageFitRaf = 0; updateStageFit(); });
+  });
 
   /* Зум холста: Вписать -> 100% -> 200% -> 400% + перетаскивание сцены */
   const zoomBtn = $('#zoom');
@@ -4509,6 +4726,7 @@ if (typeof window !== 'undefined') {
       const on = cwrap.classList.toggle('split-on');
       splitBtn.classList.toggle('active', on);
       if (on) drawOrigView();
+      updateStageFit();
     });
     cwrap.addEventListener('pointerdown', (e) => {
       if (!cwrap.classList.contains('split-on')) return;
