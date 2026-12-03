@@ -84,12 +84,15 @@ const checks = [
   ['P9 Бумага: детерминизм и 0 утечек WebGL-контекстов', (v) => v['P9 paper determinism & 0 live ctx'] === true],
   ['P10 Бумага: желтизна листа и 3D-тиснение', (v) => typeof v['P10 paperYellow R-B>25 & emboss>3'] === 'string'],
   ['P11 Бумага: обгрызанный край узора и щепа', (v) => typeof v['P11 edgeChew>4 w<=1 & woodSplinters>80'] === 'string'],
-  ['P12 Бумага: локальный смаз и баги CIS-сканера', (v) => typeof v['P12 motionBlur>2 & cisBands>0.3'] === 'string'],
+  ['P12 Бумага: локальный смаз и баги CIS-сканера', (v) => { const m = /md=([\d.]+)\|mx=([\d.]+)\|cis=([\d.]+)/.exec(String(v['P12 motionBlur>2 & cisBands>0.3'])); return !!m && +m[2] > 2 && +m[3] > 0.3; }],
   ['P13 Бумага: пикселизация датчика и зелёно-пурпурная ХА', (v) => typeof v['P13 sensorPixel blocks & GM fringe'] === 'string'],
   ['P14 Бумага: бесшовный тайловый PNG >5000 px по X и Y', (v) => typeof v['P14 tiled >5000px X/Y PNG & zero seam (<=2)'] === 'string'],
-  ['P15 Бумага: плоский полутон #d08040 без прогрызов (SD < 8 / < 11)', (v) => typeof v['P15 flat #d08040 patch SD (<8/<11)'] === 'string'],
+  ['P15 Бумага: плоский полутон #d08040 без прогрызов (SD < 8 / < 8)', (v) => { const m = /wc=([\d.]+)\|mac=([\d.]+)/.exec(String(v['P15 flat #d08040 patch SD (<8/<8)'])); return !!m && +m[1] < 8 && +m[2] < 8; }],
   ['P16 Бумага: гладкость dotGain у белого (#fefefe < 6)', (v) => typeof v['P16 dotGain smooth near white (<6)'] === 'number'],
   ['P17 Бумага: непрерывность plateMisreg (0 -> 0.05)', (v) => typeof v['P17 plateMisreg continuous (<1.5)'] === 'number'],
+  ['P17 Бумага: активность сдвига plateMisreg 2.0 (> 5)', (v) => typeof v['P17 plateMisreg active 2.0 (>5)'] === 'number'],
+  ['P18 Бумага: живой спавн пор (монотонно, точечно, без болота)', (v) => typeof v['P18 pinhole spawn monotonic & clustered'] === 'string'],
+  ['P18 Бумага: разные seed дают разный результат (> 3)', (v) => typeof v['P18 seed variance (>3)'] === 'number'],
 ];
 const uiChecks = [
   ['R10 первый кадр сразу после загрузки', (v) => v['R10 nonblack px right after load (>0)'] > 0],

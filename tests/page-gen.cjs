@@ -58,6 +58,18 @@ function diff(a, b, x0, y0, x1, y1) {
   }
   return +(s / n).toFixed(2);
 }
+/* Максимальное расхождение в прямоугольнике: корректная метрика для ЛОКАЛЬНЫХ эффектов
+   (м смаз по пятнам), фаза которых теперь зависит от seed — среднее по фиксированному
+   подпрямоугольнику неустойчиво и может случайно не зацепить ни одного пятна. */
+function maxDiff(a, b, x0, y0, x1, y1) {
+  let m = 0;
+  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+    const i = (y * a.w + x) * 4;
+    const d = (Math.abs(a.px[i] - b.px[i]) + Math.abs(a.px[i + 1] - b.px[i + 1]) + Math.abs(a.px[i + 2] - b.px[i + 2])) / 3;
+    if (d > m) m = d;
+  }
+  return +m.toFixed(2);
+}
 const W = 1280, H = 720;
 const M = srcMap(W, H); const top = M.top, bh = M.bh;
 // R1
@@ -285,9 +297,10 @@ const M = srcMap(W, H); const top = M.top, bh = M.bh;
   // P12: локальный смаз (motionBlur) и баги CIS-сканера (cisBands)
   { const m0 = prender(pc, { motionBlur: 0 }), m1 = prender(pc, { motionBlur: 0.9 });
     const md = diff(m0, m1, 44, 284, 196, 436);
+    const mx = maxDiff(m0, m1, 44, 284, 196, 436);
     const b0 = prender(pc, { cisBands: 0 }), b1 = prender(pc, { cisBands: 0.9 });
     const bd = diff(b0, b1, 0, 0, PW, PH);
-    log('P12 motionBlur>2 & cisBands>0.3', md > 2 && bd > 0.3 ? md + '|cis=' + bd : false); }
+    log('P12 motionBlur>2 & cisBands>0.3', 'md=' + md.toFixed(2) + '|mx=' + mx.toFixed(2) + '|cis=' + bd.toFixed(2)); }
   // P13: пикселизация датчика (sensorPixel=6 даёт ровные блоки 6x6 + ХА на границах блоков)
   { const px6 = prender(pc, { sensorPixel: 6, cisFringe: 0.6, scanNoise: 0.3 });
     let inBlockDiff = 0, crossDiff = 0, maxGM = 0;
@@ -345,7 +358,7 @@ const M = srcMap(W, H); const top = M.top, bh = M.bh;
     };
     const sdWc = patchSd('Тушь на акварельной бумаге');
     const sdMac = patchSd('Макро 2400 DPI · чистый оттиск');
-    log('P15 flat #d08040 patch SD (<8/<11)', sdWc < 8 && sdMac < 11 ? 'wc=' + sdWc.toFixed(2) + '|mac=' + sdMac.toFixed(2) : false); }
+    log('P15 flat #d08040 patch SD (<8/<8)', 'wc=' + sdWc.toFixed(2) + '|mac=' + sdMac.toFixed(2)); }
   // P16: гладкость dotGain у белого (#fefefe против #ffffff < 6/255)
   { const cw = document.createElement('canvas'); cw.width = 128; cw.height = 128;
     const g1 = cw.getContext('2d'); g1.fillStyle = '#ffffff'; g1.fillRect(0, 0, 128, 128);
@@ -366,7 +379,56 @@ const M = srcMap(W, H); const top = M.top, bh = M.bh;
     const m0 = prender(gc, { colorMode: 1, plateMisreg: 0.0 });
     const m05 = prender(gc, { colorMode: 1, plateMisreg: 0.05 });
     const md = diff(m0, m05, 32, 32, 224, 224);
-    log('P17 plateMisreg continuous (<1.5)', md < 1.5 ? md : false); }
+    log('P17 plateMisreg continuous (<1.5)', md < 1.5 ? md : false);
+    /* Активность сдвига: plateMisreg=2.0 на контрастной полосе обязан давать заметную разницу,
+       иначе рандомизация векторов от seed могла бы обнулить эффект. */
+    const band = document.createElement('canvas'); band.width = 256; band.height = 256;
+    const bgc = band.getContext('2d');
+    bgc.fillStyle = '#000'; bgc.fillRect(0, 0, 256, 256);
+    bgc.fillStyle = '#fff';
+    for (let x = 0; x < 256; x += 32) bgc.fillRect(x, 0, 16, 256);
+    const p0 = prender(band, { colorMode: 1, plateMisreg: 0.0 });
+    const p2 = prender(band, { colorMode: 1, plateMisreg: 2.0 });
+    const pd = diff(p0, p2, 0, 0, 256, 256);
+    log('P17 plateMisreg active 2.0 (>5)', pd > 5 ? pd : false); }
+  // P18: живой спавн пор (рост pinholes = новые поры в новых местах, без «болота») + рандом от seed
+  { const bc2 = document.createElement('canvas'); bc2.width = 256; bc2.height = 256;
+    const bg2 = bc2.getContext('2d'); bg2.fillStyle = '#000'; bg2.fillRect(0, 0, 256, 256);
+    const hitMask = (pin) => {
+      const r = prender(bc2, { pinholes: pin });
+      const m = new Uint8Array(256 * 256);
+      let n = 0;
+      for (let i = 0; i < 256 * 256; i++) {
+        const l = 0.2126 * r.px[i * 4] + 0.7152 * r.px[i * 4 + 1] + 0.0722 * r.px[i * 4 + 2];
+        if (l > 40) { m[i] = 1; n++; }
+      }
+      return { m, n, frac: n / (256 * 256) };
+    };
+    const h25 = hitMask(0.25);
+    const h85 = hitMask(0.85);
+    /* Новые поры появляются в новых местах, а старые не раздуваются в гигантские лужи */
+    let fresh = 0;
+    for (let i = 0; i < 256 * 256; i++) if (h85.m[i] && !h25.m[i]) fresh++;
+    /* Строгая монотонность по всему диапазону ползунка pinholes */
+    const sweep = [0, 0.2, 0.4, 0.6, 0.8, 1.0].map((p) => hitMask(p).frac);
+    const monotone = sweep.every((v, i) => i === 0 || v >= sweep[i - 1] - 1e-9);
+    const ok = h25.frac > 0.002 && h25.frac < h85.frac && h85.frac < 0.45 && fresh > 50 && monotone;
+    log('P18 pinhole spawn monotonic & clustered', ok
+      ? 'f25=' + h25.frac.toFixed(4) + '|f85=' + h85.frac.toFixed(4) + '|fresh=' + fresh + '|mono=' + monotone
+      : false); }
+  // P18b: два разных seed на цветной контрастной сцене дают заметно разный результат
+  { const csc = document.createElement('canvas'); csc.width = 256; csc.height = 256;
+    const cg2 = csc.getContext('2d');
+    const id2 = cg2.createImageData(256, 256);
+    for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) {
+      const i = (y * 256 + x) * 4;
+      id2.data[i] = (x * 7) & 255; id2.data[i + 1] = (y * 5) & 255; id2.data[i + 2] = ((x + y) * 3) & 255; id2.data[i + 3] = 255;
+    }
+    cg2.putImageData(id2, 0, 0);
+    const r1 = prender(csc, { plateMisreg: 2.0, fiberStrength: 0.6, seed: 1337 });
+    const r2 = prender(csc, { plateMisreg: 2.0, fiberStrength: 0.6, seed: 4242 });
+    const sd = diff(r1, r2, 0, 0, 256, 256);
+    log('P18 seed variance (>3)', sd > 3 ? sd : false); }
   paper.dispose();
 }
 document.getElementById('out').textContent = JSON.stringify(R, null, 1);
