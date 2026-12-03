@@ -246,13 +246,16 @@ void main() {
   /* Локальное пятнистое размытие «как в движении» / потеря фокуса CIS при неплотном прижиме листа */
   float mot_blur = clamp(scan_c.x, 0.0, 1.0);
   if (mot_blur > 0.001) {
-    float m_patch = vnoise2(gp * 5.2, seed ^ 0x9e3779b9u, 163u) * 0.62
-                  + vnoise2(gp * 13.5, seed ^ 0x85ebca6bu, 167u) * 0.38;
+    /* Per-seed фазовый сдвиг карты пятен размытия + разброс диагонального дрейфа каретки */
+    vec2 m_off = vec2(rnd(seed, 411u), rnd(seed, 413u)) * 24.0;
+    float m_patch = vnoise2(gp * 5.2 + m_off, seed ^ 0x9e3779b9u, 163u) * 0.62
+                  + vnoise2(gp * 13.5 + m_off * 1.7, seed ^ 0x85ebca6bu, 167u) * 0.38;
     float blur_zone = smoothstep(0.44, 0.82, m_patch) * mot_blur;
     if (blur_zone > 0.005) {
-      /* Анизотропный смаз вдоль движения каретки (Y) с лёгким диагональным дрейфом */
+      /* Анизотропный смаз вдоль движения каретки (Y) с диагональным дрейфом от seed */
       float m_rad = (1.5 + 4.2 * blur_zone) * max(min(2.2, max(0.85, dpi_k * 0.56)), sensor_px * 0.55);
-      vec2 md = vec2(0.32, 0.95) * m_rad * texel;
+      float md_x = (rnd(seed, 407u) - 0.5) * 0.55;
+      vec2 md = vec2(md_x, 0.95) * m_rad * texel;
       vec2 md_p = vec2(-0.45, 0.15) * (m_rad * 0.52) * texel;
       vec3 m_acc = (
         press_rgb * 0.18 +
@@ -274,7 +277,10 @@ void main() {
   float cis = clamp(scan_b.x, 0.0, 1.0);
   if (cis > 0.001) {
     float c_rad = max((0.55 + 1.10 * cis) * min(1.85, max(0.85, dpi_k * 0.50)), sensor_px * (0.28 + 0.35 * cis));
-    vec2 c_dir = vec2(0.95, 0.30) * c_rad * texel;
+    /* Направление хроматической аберрации CIS/оптики: знак и разброс угла от seed */
+    float ca_ang = (rnd(seed, 403u) - 0.5) * 0.7;
+    float ca_sign = rnd(seed, 405u) > 0.5 ? 1.0 : -1.0;
+    vec2 c_dir = vec2(cos(ca_ang), sin(ca_ang)) * ca_sign * c_rad * texel;
     float r_s = texture(u_src, clamp(pc_ink + c_dir * 1.15, texel, 1.0 - texel)).r;
     float g_s = texture(u_src, clamp(pc_ink - c_dir * 0.90, texel, 1.0 - texel)).g;
     float b_s = texture(u_src, clamp(pc_ink + c_dir * 0.60, texel, 1.0 - texel)).b;
@@ -306,7 +312,10 @@ void main() {
     p_col = mix(p_col, p_col * vec3(0.68, 0.46, 0.25), pmap.a * 0.78);
   }
 
-  float emb_lit = (emb_grad.x * 0.80 + emb_grad.y * 0.60);
+  /* Направление света лампы определяется от seed вокруг основного угла сканера */
+  float lamp_ang = 0.64 + (rnd(seed, 401u) - 0.5) * 0.9;
+  vec2 lamp_dir = vec2(cos(lamp_ang), sin(lamp_ang));
+  float emb_lit = (emb_grad.x * lamp_dir.x + emb_grad.y * lamp_dir.y);
   float fib_mod = 1.0 + (pmap.r - 0.49) * 0.46 * fstr + dh * 0.44 * bump + emb_lit * 0.60 * emboss;
   p_col = clamp(p_col * fib_mod, 0.0, 1.0);
 
@@ -376,18 +385,27 @@ void main() {
 
   vec3 col = to_srgb(lin);
 
-  /* Пылинки на стекле и редкая тонкая вертикальная полоса калибровки CIS-датчика */
+  /* Пылинки на стекле и вертикальные полосы калибровки CIS-датчика */
   float dust = clamp(scan_b.y, 0.0, 1.0);
   vec2 frag = pix_on ? gfrag : (tile_off + uv * res);
   if (dust > 0.001) {
-    /* Вертикальная полоса пылинки на линейке сканера */
-    uint st_s = seed ^ 0x45d9f3bu;
-    float sx = 0.08 + 0.84 * rnd(st_s, 13u);
-    float sw = 1.1 * max(1.0, max(dpi_k * 0.5, sensor_px * 0.6)) * full_texel.x;
-    float d_st = abs(gp.x - sx);
-    if (d_st < sw * 2.5) {
-      float sm = exp(-0.5 * (d_st / sw) * (d_st / sw)) * dust * 0.24;
-      col = mix(col, vec3(0.88, 0.90, 0.92), sm);
+    /* Три вертикальные полосы: 1-я активна всегда, 2-я и 3-я включаются при более высоком
+       dust (rnd < 0.35 + 0.65 * dust), с разной шириной и полярностью
+       (светлая пыль / тёмная царапина). */
+    for (int si = 0; si < 3; si++) {
+      uint st_s = seed ^ (0x45d9f3bu + uint(si) * 977u);
+      bool strip_on = (si == 0) || (rnd(st_s, 17u) < (0.35 + 0.65 * dust));
+      if (strip_on) {
+        float sx = 0.08 + 0.84 * rnd(st_s, 13u);
+        float sw = (1.0 + 0.55 * float(si)) * 1.1 * max(1.0, max(dpi_k * 0.5, sensor_px * 0.6)) * full_texel.x;
+        float d_st = abs(gp.x - sx);
+        if (d_st < sw * 2.5) {
+          float sm = exp(-0.5 * (d_st / sw) * (d_st / sw)) * dust * 0.24;
+          /* Полярность: светлая пыль на стекле / тёмная царапина линейки */
+          vec3 strip_col = (si == 2) ? vec3(0.10, 0.09, 0.08) : vec3(0.88, 0.90, 0.92);
+          col = mix(col, strip_col, sm);
+        }
+      }
     }
     /* Пылинки / мелкие соринки на стекле */
     float dsz = max(24.0, 38.0 * fscale);

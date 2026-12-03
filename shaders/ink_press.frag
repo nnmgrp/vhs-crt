@@ -33,6 +33,55 @@ vec3 sample_src(vec2 q, vec2 texel) {
   return texture(u_src, clamp(q, texel * 0.5, 1.0 - texel * 0.5)).rgb;
 }
 
+const float HASH_A = 2.3283064365386963e-10;
+
+uint hash_int(uint x) {
+  x ^= x >> 16u;
+  x *= 0x7feb352du;
+  x ^= x >> 15u;
+  x *= 0x846ca68bu;
+  x ^= x >> 16u;
+  return x;
+}
+
+float rnd(uint a, uint b) {
+  return float(hash_int(a ^ hash_int(b))) * HASH_A;
+}
+
+float vnoise(vec2 p, uint s, uint salt) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  uint ix = uint(max(i.x + 32768.0, 0.0));
+  uint iy = uint(max(i.y + 32768.0, 0.0));
+  float a = rnd(ix * 1973u ^ iy * 9277u ^ s, salt);
+  float b = rnd((ix + 1u) * 1973u ^ iy * 9277u ^ s, salt);
+  float c = rnd(ix * 1973u ^ (iy + 1u) * 9277u ^ s, salt);
+  float d = rnd((ix + 1u) * 1973u ^ (iy + 1u) * 9277u ^ s, salt);
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+vec2 rot2(vec2 v, float ca, float sa) {
+  return vec2(v.x * ca - v.y * sa, v.x * sa + v.y * ca);
+}
+
+/* Двухоктавный повёрнутый макро-шум со средним строго 0.5 — основа акварельных разводов. */
+float fbm_rot2(vec2 p, uint s, uint salt) {
+  float sum = 0.0;
+  float amp = 0.5;
+  float norm = 0.0;
+  vec2 q = p;
+  for (int i = 0; i < 2; i++) {
+    uint si = salt + uint(i) * 1013u;
+    sum += amp * vnoise(q, s, si);
+    norm += amp;
+    amp *= 0.5;
+    vec2 ph = vec2(rnd(s, si + 7u), rnd(s, si + 11u)) - 0.5;
+    q = rot2(q, 0.8, 0.6) * 2.07 + ph * 7.3;
+  }
+  return sum / norm;
+}
+
 void main() {
   vec2 res = max(p_time.xy, vec2(1.0));
   vec2 uv = clamp(v_uv, 0.0, 1.0);
@@ -43,6 +92,10 @@ void main() {
     frag_color = vec4(orig, 1.0 - luma709(orig));
     return;
   }
+
+  uint seed = uint(max(p_time.w, 0.0)) + 1u;
+  /* Глобальные пиксельные координаты листа: бесшовность тайлов + детерминизм от seed */
+  vec2 frag = p_tile.xy + uv * res;
 
   vec2 full_res = max(p_tile.zw, res);
   float ref_k = clamp(min(full_res.x, full_res.y) / 1400.0, 0.45, 16.0);
@@ -72,6 +125,22 @@ void main() {
     vec2 fgrad = vec2(pr - pl, pu - pd);
     float fshift = (feather + edge_chew * 0.55) * (1.05 + 1.15 * absorb) * min(1.65, max(0.85, fscale));
     p_ink = clamp(uv + fgrad * fshift * texel * 4.4, texel * 0.5, 1.0 - texel * 0.5);
+  }
+
+  /* Геометрический edgeChew: локальный высокочастотный + среднечастотный сдвиг границы,
+     повёрнутый от seed и сгруппированный макро-кластером chew_cluster — часть контура
+     остаётся ровной, а соседние участки рвутся и выгрызаются неравномерно.
+     Меняет ФОРМУ края, а не только контраст статичного трафарета. */
+  float chew_cluster = 0.5;
+  if (edge_chew > 0.001) {
+    float cc_ang = rnd(seed, 211u) * 6.2831853;
+    vec2 cc_dir = vec2(cos(cc_ang), sin(cc_ang));
+    chew_cluster = fbm_rot2(frag / max(2.0, 48.0 * max(0.5, fscale)), seed ^ 0x27d4eb2du, 221u);
+    float chew_mix = mix(0.25, 1.35, smoothstep(0.25, 0.80, chew_cluster));
+    float hf = vnoise(rot2(frag, cc_dir.x, cc_dir.y) / max(1.5, 2.6 * fscale), seed ^ 0x165667b1u, 223u) - 0.5;
+    float mf = vnoise(rot2(frag, cc_dir.y, -cc_dir.x) / max(2.0, 11.0 * fscale), seed ^ 0x2545f491u, 227u) - 0.5;
+    float chew_px = (hf * 1.35 + mf * 2.10) * edge_chew * chew_mix * min(1.85, max(0.85, fscale));
+    p_ink = clamp(p_ink + cc_dir * chew_px * texel, texel * 0.5, 1.0 - texel * 0.5);
   }
 
   vec3 c0 = sample_src(p_ink, texel);
@@ -106,22 +175,22 @@ void main() {
       ink_rgb = clamp(1.0 - tvi, 0.0, 1.0);
     }
 
-    /* Обгрызанный край узора (edgeChew): 1-bit получает шумный край на средних значениях,
-       а цветные полутона грызутся строго по реальному градиенту яркости/цвета */
+    /* Обгрызанный край узора (edgeChew): честный детектор реальных границ по градиенту
+       яркости/цвета. Хак is_1bit * 3.6 * k * (1 - k) удалён — он фонил на плоских
+       полутонах (P15) и дублировал геометрию обгрызания. */
     if (edge_chew > 0.001) {
       float k_now = 1.0 - luma709(ink_rgb);
       float k_avg = 1.0 - luma709(c_avg);
       float grad_l = abs(k_now - k_avg);
       float grad_c = length(ink_rgb - c_avg);
-      float is_1bit = step(0.5, p_ctrl.y);
-      float edge_z = clamp(max(grad_l, grad_c * 0.8) * 4.5 + is_1bit * 3.6 * k_now * (1.0 - k_now), 0.0, 1.0);
+      float edge_z = clamp(max(grad_l, grad_c * 0.85) * 4.8, 0.0, 1.0);
       if (edge_z > 0.005) {
         vec2 eo = max(1.0, fscale * 1.15) * texel;
         float h_near = texture(u_paper, clamp(uv + vec2(eo.x, -eo.y * 0.7), texel, 1.0 - texel)).r;
         float g_near = texture(u_paper, clamp(uv + vec2(-eo.x * 0.8, eo.y), texel, 1.0 - texel)).g;
         float dry_ridge = smoothstep(0.50, 0.82, pm.r * 0.52 + h_near * 0.28 + (1.0 - absorb) * 0.20);
         float wet_wick  = smoothstep(0.54, 0.86, absorb * 0.58 + g_near * 0.42);
-        float delta_k = (-dry_ridge * 0.55 + wet_wick * 0.35 * smoothstep(0.08, 0.36, k_avg)) * edge_chew * edge_z;
+        float delta_k = (-dry_ridge * 0.55 + wet_wick * 0.35 * smoothstep(0.08, 0.36, k_avg)) * edge_chew * edge_z * mix(0.25, 1.35, chew_cluster);
         float k_chew = clamp(k_now + delta_k, 0.0, 1.0);
         if (k_now > 0.008) {
           ink_rgb = clamp(mix(vec3(1.0), ink_rgb, k_chew / k_now), 0.0, 1.0);
@@ -150,17 +219,32 @@ void main() {
       float inner_flat = smoothstep(0.55, 0.96, k_avg) * (1.0 - edge_ring);
       float gran = (0.5 - pm.r) * 0.32 * smoothstep(0.05, 0.55, k_now) * (1.0 - smoothstep(0.75, 1.0, k_now));
       float mod_k = 1.0 + pooling * (0.28 * edge_ring + gran - 0.14 * inner_flat * (0.4 + 0.6 * pm.r));
+      /* Макро-разводы плотности пигмента (убирают «обоеобразную» сетку на акварели):
+         медленный повёрнутый 2-октавный шум со средним строго 0.5 даёт деликатные ±5-8%
+         разводы концентрации краски по крупным заливкам (небо, одежда), не трогая
+         белую бумагу и чистый чёрный контур. */
+      float wash = fbm_rot2(frag / max(2.0, 70.0 * fscale), seed ^ 0x27d4eb2du, 401u);
+      float wash_mod = (wash - 0.5) * 0.16 * pooling * smoothstep(0.04, 0.30, k_now) * (1.0 - smoothstep(0.78, 0.98, k_now));
+      mod_k = mod_k + wash_mod;
       ink_rgb = clamp(1.0 - (1.0 - ink_rgb) * mod_k, 0.0, 1.0);
     }
   }
 
-  /* Плавный сдвиг цветных форм (plateMisreg) как разностная дельта поверх обработанного ink_rgb */
+  /* Плавный сдвиг цветных форм (plateMisreg) как разностная дельта поверх обработанного ink_rgb.
+     Векторы сдвига детерминированы от seed (вместо захардкоженных +0.90/+0.35 и т.д.),
+     поэтому разные seed дают разные направления расхождения пластин. */
   vec3 col_rgb = ink_rgb;
   if (misreg > 0.001 && color_mode > 0.001) {
     float ms = misreg * max(0.85, dpi_k * 0.7);
-    float r_sh = sample_src(p_ink + vec2( 0.90,  0.35) * ms * texel, texel).r - c0.r;
-    float g_sh = sample_src(p_ink + vec2(-0.75,  0.65) * ms * texel, texel).g - c0.g;
-    float b_sh = sample_src(p_ink + vec2( 0.15, -0.95) * ms * texel, texel).b - c0.b;
+    float aR = rnd(seed, 301u) * 6.283185;
+    float aG = aR + 2.1 + (rnd(seed, 307u) - 0.5) * 0.8;
+    float aB = aR + 4.2 + (rnd(seed, 311u) - 0.5) * 0.8;
+    vec2 vR = vec2(cos(aR), sin(aR));
+    vec2 vG = vec2(cos(aG), sin(aG));
+    vec2 vB = vec2(cos(aB), sin(aB));
+    float r_sh = sample_src(p_ink + vR * ms * texel, texel).r - c0.r;
+    float g_sh = sample_src(p_ink + vG * ms * texel, texel).g - c0.g;
+    float b_sh = sample_src(p_ink + vB * ms * texel, texel).b - c0.b;
     float mw = smoothstep(0.0, 0.5, misreg) * min(color_mode, 1.0) * 0.85;
     col_rgb = clamp(col_rgb + vec3(r_sh, g_sh, b_sh) * mw, 0.0, 1.0);
   }
